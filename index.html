@@ -33,7 +33,7 @@
   <title>CraftFlow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=65">
+  <link rel="stylesheet" href="style.css?v=72">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -398,6 +398,14 @@
             <span class="tab-label">Payment Sheet</span>
           </button>
 
+          <button class="nav-tab-btn" data-tab="contractor-wages" id="nav-btn-contractor-wages">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1v22"></path>
+              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+            </svg>
+            <span class="tab-label">Wages &amp; Split</span>
+          </button>
+
           <button class="nav-tab-btn" data-tab="contractors">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
@@ -533,6 +541,11 @@
       <button type="button" class="mobile-nav-item" data-tab="payment-sheet" id="mobile-nav-btn-payment-sheet">
         <span class="nav-item-icon">💰</span>
         <span class="nav-item-text">Payment Sheet</span>
+      </button>
+
+      <button type="button" class="mobile-nav-item" data-tab="contractor-wages" id="mobile-nav-btn-contractor-wages">
+        <span class="nav-item-icon">🧮</span>
+        <span class="nav-item-text">Wages &amp; Split</span>
       </button>
 
       <button type="button" class="mobile-nav-item" data-tab="contractors">
@@ -2359,6 +2372,150 @@
     </section>
 
     <!-- ============================================================== -->
+    <!-- TAB 8B: CONTRACTOR WAGES, COMMISSION 60/40 & JOINT STYLE SPLIT -->
+    <!-- ============================================================== -->
+    <section id="contractor-wages-view" class="tab-view" role="region" aria-label="Contractor Wages & Split Sheet"
+      aria-hidden="true">
+
+      <!-- Top Header Banner -->
+      <div class="wages-hero-banner">
+        <div class="wages-hero-left">
+          <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+            <span class="wages-hero-icon">🧮</span>
+            <div>
+              <h2 style="margin: 0; font-size: 1.2rem; font-weight: 800; letter-spacing: -0.01em;">
+                HAND EMBROIDERY WAGES &amp; COMMISSION SHEET
+              </h2>
+              <p style="margin: 2px 0 0 0; font-size: 0.78rem; color: var(--text-muted);">
+                Time-period contractor sheets • Joint style splitting (2–6 contractors) • 60% Contractor &amp; 40% Head
+                Commission
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="wages-hero-actions" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary" id="btn-wages-sync-payment"
+            title="Selected Period ki Payment Sheet se styles aur cutting/prod data load karein">
+            <span>🔄</span> <span>Load from Payment Sheet</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-open-joint-queue"
+            style="border-color: rgba(245, 158, 11, 0.5); color: #f59e0b; font-weight: 700;"
+            title="2 ya 6 Contractors wale joint styles split karein">
+            <span>✂️</span> <span>Joint Styles</span>
+            <span class="badge-tag amber inline" id="badge-wages-joint-count"
+              style="padding: 1px 6px; font-size: 0.7rem;">0</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-add-row" title="Manual style entry add karein">
+            <span>+ Add Style Row</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-add-advance"
+            title="Advance diya gaya ya wapsi (Return to Head) record karein">
+            <span>💸 Advance / Return</span>
+          </button>
+          <button type="button" class="btn btn-success" id="btn-wages-whatsapp"
+            style="background: #25d366; border-color: #128c7e; color: #fff; font-weight: 700;"
+            title="Active Contractor Sheet ki WhatsApp Image banayein">
+            <span>📲 WhatsApp Slip</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-export-excel"
+            title="Saare Contractors ki Multi-Sheet Excel (.xls) download karein">
+            <span>📥 Export Excel</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-print"
+            title="Active sheet print karein (Custom columns select karein)">
+            <span>🖨️ Print</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-wages-clear-period"
+            style="color:#e11d48; border-color:rgba(225,29,72,0.35); background:rgba(225,29,72,0.06);"
+            title="Selected Payment Period ka poora data delete karein">
+            <span>🗑️ Clear Period</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Controls + Excel Top-Right Summary KPI Box -->
+      <div class="wages-controls-and-kpi-grid">
+        <!-- Left Controls Card -->
+        <div class="wages-controls-card">
+          <div
+            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; align-items: end;">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="wages-period-select" style="font-size: 0.75rem; font-weight: 700; color: var(--primary);">
+                📅 PAYMENT PERIOD
+              </label>
+              <select class="app-select" id="wages-period-select" style="font-weight: 700;"></select>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="wages-search-input" style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);">
+                🔍 SEARCH STYLE / REMARKS
+              </label>
+              <input type="text" class="app-input" id="wages-search-input"
+                placeholder="Search style code, category, remarks...">
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span class="badge-tag inline" id="wages-active-cont-badge"
+                style="font-size: 0.78rem; padding: 6px 10px; background: rgba(16, 185, 129, 0.12); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 800;">
+                📊 All Cont Pay Sheet
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Excel-Exact KPI Box -->
+        <div class="wages-kpi-strip" id="wages-kpi-strip">
+          <div class="wages-kpi-box">
+            <span class="wages-kpi-label">TOTAL PCS QTY</span>
+            <strong class="wages-kpi-val" id="wages-kpi-pcs">0</strong>
+            <span class="wages-kpi-sub" id="wages-kpi-styles">0 Styles</span>
+          </div>
+          <div class="wages-kpi-box">
+            <span class="wages-kpi-label">CARIGER AMOUNT</span>
+            <strong class="wages-kpi-val" id="wages-kpi-cariger">Rs. 0</strong>
+            <span class="wages-kpi-sub">Pcs × Karigar Rate (100%)</span>
+          </div>
+          <div class="wages-kpi-box">
+            <span class="wages-kpi-label">COMMISSION (TOTAL / 60%)</span>
+            <strong class="wages-kpi-val" id="wages-kpi-comm-total">Rs. 0</strong>
+            <span class="wages-kpi-sub">60% Cont: <span id="wages-kpi-comm60">Rs. 0</span></span>
+          </div>
+          <div class="wages-kpi-box highlight-primary">
+            <span class="wages-kpi-label">NET PAYABLE (AFTER ADV)</span>
+            <strong class="wages-kpi-val" id="wages-kpi-payable">Rs. 0</strong>
+            <span class="wages-kpi-sub" id="wages-kpi-net-sub">Gross: Rs. 0 • Adv: Rs. 0</span>
+          </div>
+          <div class="wages-kpi-box highlight-head">
+            <span class="wages-kpi-label">COMMISSION 40% (HEAD)</span>
+            <strong class="wages-kpi-val" id="wages-kpi-comm40">Rs. 0</strong>
+            <span class="wages-kpi-sub">Contractor Head Share</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Excel-Style Bottom/Sheet Contractor Tabs -->
+      <div class="wages-sheet-tabs-bar" id="wages-contractor-tabs">
+        <!-- Dynamically populated: All Cont Pay Sheet | Imtiaz | Asif | Naveed | ... | Joint Styles | Advance Pay Return -->
+      </div>
+
+      <!-- Main Table Wrapper -->
+      <div class="table-container" id="wages-table-container">
+        <table class="data-table wages-sheet-table" id="table-contractor-wages">
+          <thead id="thead-contractor-wages">
+            <!-- Dynamically rendered based on active sub-tab -->
+          </thead>
+          <tbody id="tbody-contractor-wages">
+            <!-- Dynamically populated -->
+          </tbody>
+          <tfoot id="tfoot-contractor-wages" style="font-weight: 800; background: var(--bg-card-hover);">
+            <!-- Totals & 60% / 40% summary -->
+          </tfoot>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================== -->
     <!-- TAB 3: CONTRACTORS WORKLOAD & PERFORMANCE                     -->
     <!-- ============================================================== -->
     <section id="contractors-view" class="tab-view" role="region" aria-label="Contractors Hub" aria-hidden="true">
@@ -3553,6 +3710,10 @@
               <label class="perm-checkbox-card">
                 <input type="checkbox" id="perm-tab-payment" checked>
                 <span>💳 Payment Sheet</span>
+              </label>
+              <label class="perm-checkbox-card">
+                <input type="checkbox" id="perm-tab-wages" checked>
+                <span>🧮 Wages &amp; Split</span>
               </label>
               <label class="perm-checkbox-card">
                 <input type="checkbox" id="perm-tab-neon">
@@ -5492,6 +5653,329 @@
   <!-- Isolated Dedicated DOM Root for Clean Contractor Parcha Print Output -->
   <div id="printable-contractor-parcha-root" style="display: none;"></div>
 
+  <!-- ============================================================== -->
+  <!-- MODAL: SPLIT JOINT STYLE (2 TO 6 CONTRACTORS)                  -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-split-joint-style" style="z-index: 1120;">
+    <div class="modal-card" style="max-width: 960px; width: 96%;">
+      <div class="modal-header" style="background: var(--bg-surface); border-bottom: 1px solid var(--border-color);">
+        <div>
+          <h2 id="modal-split-title" style="margin: 0; font-size: 1.15rem; font-weight: 800;">
+            ✂️ Split Style Across Multiple Contractors
+          </h2>
+          <p id="modal-split-subtitle" style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+            Har contractor ke banaye hue pieces aur karigar rate set karein (60% Contractor / 40% Head)
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-icon"
+          onclick="closeModal('modal-split-joint-style')">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding: 1.15rem; max-height: calc(88vh - 140px); overflow-y: auto;">
+        <input type="hidden" id="split-period">
+        <input type="hidden" id="split-payment-sheet-id">
+        <input type="hidden" id="split-style-code">
+        <input type="hidden" id="split-category">
+        <input type="hidden" id="split-cutting-qty">
+        <input type="hidden" id="split-target-prod-qty">
+
+        <!-- Style Info Summary Strip -->
+        <div class="split-info-banner" id="split-info-banner">
+          <div>
+            <span class="split-info-label">STYLE CODE</span>
+            <strong id="split-disp-style" style="font-family: var(--font-mono); color: var(--primary);">—</strong>
+          </div>
+          <div>
+            <span class="split-info-label">CATEGORY</span>
+            <strong id="split-disp-cat">—</strong>
+          </div>
+          <div>
+            <span class="split-info-label">CUTTING QTY *</span>
+            <input type="number" min="0" class="app-input" id="split-cutting-input"
+              style="padding: 3px 6px; font-weight: 800; font-family: var(--font-mono); max-width: 110px;" value="0">
+          </div>
+          <div>
+            <span class="split-info-label">ALL CONT PCS</span>
+            <strong id="split-disp-prod" style="font-family: var(--font-mono); color: #10b981;">0</strong>
+          </div>
+          <div>
+            <span class="split-info-label">DEDUCTION (1x)</span>
+            <strong id="split-disp-ded" style="font-family: var(--font-mono); color: #f43f5e;">0</strong>
+          </div>
+          <div>
+            <span class="split-info-label">REMAINING BALANCE</span>
+            <strong id="split-disp-remaining" style="font-family: var(--font-mono);">0</strong>
+          </div>
+        </div>
+
+        <!-- Default Quick Settings + Single Style Deduction Input -->
+        <div
+          style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: end; margin: 0.85rem 0; padding: 0.75rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+          <div class="form-group" style="margin-bottom: 0; min-width: 120px;">
+            <label style="font-size: 0.72rem; color: #f43f5e; font-weight: 800;">Style Deduction Pcs (1x)</label>
+            <input type="number" min="0" class="app-input" id="split-style-deduction-input" value="0"
+              style="border-color: rgba(244, 63, 94, 0.45); color: #f43f5e; font-weight: 800;">
+          </div>
+          <div class="form-group" style="margin-bottom: 0; min-width: 120px;">
+            <label style="font-size: 0.72rem;">Contractor Rate (Default)</label>
+            <input type="number" step="0.01" min="0" class="app-input" id="split-default-cont-rate" value="0">
+          </div>
+          <div class="form-group" style="margin-bottom: 0; min-width: 120px;">
+            <label style="font-size: 0.72rem;">Karigar Rate (Default)</label>
+            <input type="number" step="0.01" min="0" class="app-input" id="split-default-kar-rate" value="0">
+          </div>
+          <div class="form-group" style="margin-bottom: 0; width: 88px;">
+            <label style="font-size: 0.72rem;">Cont %</label>
+            <input type="number" step="1" min="0" max="100" class="app-input" id="split-default-cont-pct" value="60">
+          </div>
+          <div class="form-group" style="margin-bottom: 0; width: 88px;">
+            <label style="font-size: 0.72rem;">Head %</label>
+            <input type="number" step="1" min="0" max="100" class="app-input" id="split-default-head-pct" value="40">
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-split-apply-rates" style="height: 36px;">
+            Apply Rates
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-split-add-contractor" style="height: 36px;">
+            + Add Contractor Row
+          </button>
+        </div>
+
+        <!-- Dynamic Split Rows Table -->
+        <div class="table-container" style="max-height: 340px; overflow-y: auto;">
+          <table class="data-table wages-sheet-table" id="table-split-rows">
+            <thead>
+              <tr>
+                <th style="width: 40px; text-align: center;">#</th>
+                <th style="min-width: 145px;">Contractor</th>
+                <th style="width: 100px;">Pcs Qty</th>
+                <th style="width: 105px;">Cont. Rate</th>
+                <th style="width: 105px;">Karigar Rate</th>
+                <th style="width: 85px; text-align: right;">Comm / Pc</th>
+                <th style="width: 90px;">Other Rec</th>
+                <th style="min-width: 155px;">Remarks</th>
+                <th style="text-align: right; min-width: 100px;">Cariger Amt</th>
+                <th style="text-align: right; min-width: 100px;">Comm (60%)</th>
+                <th style="width: 48px;"></th>
+              </tr>
+            </thead>
+            <tbody id="tbody-split-rows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+        <span id="split-footer-summary" style="font-size: 0.8rem; font-weight: 700; color: var(--text-muted);"></span>
+        <div style="display: flex; gap: 0.5rem;">
+          <button type="button" class="btn btn-secondary"
+            onclick="closeModal('modal-split-joint-style')">Cancel</button>
+          <button type="button" class="btn btn-primary" id="btn-save-style-splits" style="font-weight: 800;">
+            ✓ Save Split to Contractor Sheets
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: CUSTOM PRINT COLUMN SELECTOR (WAGES & SPLIT)            -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-wages-print-config" style="z-index: 1125;">
+    <div class="modal-card" style="max-width: 560px;">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin: 0;">🖨️ Custom Print Column Settings</h2>
+          <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+            Sirf wahi columns select karein jo aap print mein dikhana chahte hain (baaki hide ho jayenge)
+          </p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeModal('modal-wages-print-config')">&times;</button>
+      </div>
+
+      <div class="modal-body" style="padding: 1rem 1.25rem;">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
+          <span id="wages-print-sheet-label" style="font-size: 0.8rem; font-weight: 700; color: var(--primary);"></span>
+          <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-wages-print-select-all">✓ Select All</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-wages-print-preset-cont">🧾 Contractor Slip
+              Preset</button>
+          </div>
+        </div>
+
+        <div id="wages-print-cols-grid"
+          style="display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0.5rem; margin-bottom: 0.9rem;">
+        </div>
+
+        <div
+          style="border-top: 1px solid var(--border); padding-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;">
+          <label
+            style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.82rem; font-weight: 600;">
+            <input type="checkbox" id="chk-wages-print-head40"
+              style="width: 16px; height: 16px; accent-color: var(--primary);">
+            <span>Head Commission 40% Header/Summary mein print karein</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content: space-between;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modal-wages-print-config')">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-wages-print-confirm" style="font-weight: 800;">
+          🖨️ Print Selected Columns
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: ADD / EDIT SINGLE CONTRACTOR WAGES ROW                  -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-wages-entry" style="z-index: 1120;">
+    <div class="modal-card" style="max-width: 680px;">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-wages-entry-title" style="margin: 0;">Add / Edit Contractor Wages Row</h2>
+          <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+            Contractor sheet mein style row add ya update karein
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-icon" onclick="closeModal('modal-wages-entry')">✕</button>
+      </div>
+
+      <form id="form-wages-entry">
+        <input type="hidden" id="wages-entry-id">
+        <div class="modal-body">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.85rem;">
+            <div class="form-group">
+              <label for="wages-entry-period">Payment Period *</label>
+              <input type="text" class="app-input" id="wages-entry-period" required>
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-contractor">Contractor *</label>
+              <select class="app-select" id="wages-entry-contractor" required></select>
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-style">Style Code *</label>
+              <input type="text" class="app-input" id="wages-entry-style" list="datalist-audit-styles" required
+                placeholder="E.G. JLS-26-857">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-category">Category *</label>
+              <select class="app-select" id="wages-entry-category">
+                <option value="SHIRT">SHIRT</option>
+                <option value="DUPATTA">DUPATTA</option>
+                <option value="TROUSER">TROUSER</option>
+                <option value="GALA">GALA</option>
+                <option value="SLEEVE">SLEEVE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-cutting">Cutting Qty</label>
+              <input type="number" min="0" class="app-input" id="wages-entry-cutting" value="0">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-pcs">Pcs Qty (Made) *</label>
+              <input type="number" min="0" class="app-input" id="wages-entry-pcs" value="0" required>
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-cont-rate">Contractor Rate</label>
+              <input type="number" step="0.01" min="0" class="app-input" id="wages-entry-cont-rate" value="0">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-kar-rate">Karigar Rate</label>
+              <input type="number" step="0.01" min="0" class="app-input" id="wages-entry-kar-rate" value="0">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-cont-pct">Contractor Comm %</label>
+              <input type="number" step="1" min="0" max="100" class="app-input" id="wages-entry-cont-pct" value="60">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-head-pct">Head Comm %</label>
+              <input type="number" step="1" min="0" max="100" class="app-input" id="wages-entry-head-pct" value="40">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-other-rec">Other / Prev Rec Pcs</label>
+              <input type="number" min="0" class="app-input" id="wages-entry-other-rec" value="0">
+            </div>
+            <div class="form-group">
+              <label for="wages-entry-deduction">Deduction Pcs</label>
+              <input type="number" min="0" class="app-input" id="wages-entry-deduction" value="0">
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top: 0.75rem; margin-bottom: 0;">
+            <label for="wages-entry-remarks">Remarks</label>
+            <input type="text" class="app-input" id="wages-entry-remarks"
+              placeholder="e.g. 288 Pcs Receive / Dorie 3rd Floor">
+          </div>
+
+          <div id="wages-entry-live-preview"
+            style="margin-top: 0.85rem; padding: 0.7rem 0.9rem; border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.28); font-size: 0.8rem; font-weight: 700;">
+            Cariger Amt: Rs. 0 • Total Comm: Rs. 0 • 60%: Rs. 0 • 40%: Rs. 0 • Balance Pcs: 0
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-wages-entry')">Cancel</button>
+          <button type="submit" class="btn btn-primary" style="font-weight: 800;">✓ Save Entry</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: CONTRACTOR ADVANCE / RETURN TO HEAD LEDGER              -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-wages-advance" style="z-index: 1120;">
+    <div class="modal-card" style="max-width: 500px;">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin: 0;">💸 Record Advance / Return to Head</h2>
+          <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+            Contractor peshgi, wapsi (Return to Amir/Head), ya extra katoti darj karein
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-icon" onclick="closeModal('modal-wages-advance')">✕</button>
+      </div>
+
+      <form id="form-wages-advance">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="adv-period">Payment Period *</label>
+            <input type="text" class="app-input" id="adv-period" required>
+          </div>
+          <div class="form-group">
+            <label for="adv-date">Date *</label>
+            <input type="date" class="app-input" id="adv-date" required>
+          </div>
+          <div class="form-group">
+            <label for="adv-contractor">Contractor *</label>
+            <select class="app-select" id="adv-contractor" required></select>
+          </div>
+          <div class="form-group">
+            <label for="adv-type">Entry Type *</label>
+            <select class="app-select" id="adv-type" required>
+              <option value="advance">Advance Given (Peshgi Di — Minus from Payable)</option>
+              <option value="return">Advance Return to Head (Wapsi — Plus/Adjust)</option>
+              <option value="deduction">Extra Deduction / Penalty (Katoti — Minus)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="adv-amount">Amount (PKR) *</label>
+            <input type="number" min="1" step="1" class="app-input" id="adv-amount" required placeholder="e.g. 25000">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="adv-notes">Notes / Remarks</label>
+            <input type="text" class="app-input" id="adv-notes" placeholder="e.g. Cash peshgi / Return to Amir">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-wages-advance')">Cancel</button>
+          <button type="submit" class="btn btn-primary" style="font-weight: 800;">✓ Save Ledger Entry</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Mobile Navigation Dock">
     <button type="button" class="mobile-bottom-nav-item active" data-tab="dashboard">
       <span class="bottom-nav-icon">⚡</span>
@@ -5530,13 +6014,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=65"></script>
-  <script src="db.js?v=65"></script>
-  <script src="app.js?v=65"></script>
+  <script src="data.js?v=72"></script>
+  <script src="db.js?v=72"></script>
+  <script src="app.js?v=72"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=65').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=72').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

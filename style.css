@@ -4344,7 +4344,7 @@ body.auth-locked .mobile-bottom-nav {
     box-sizing: border-box !important;
   }
 
-  .view-toolbar>div:last-child > * {
+  .view-toolbar>div:last-child>* {
     min-width: 0 !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
@@ -8979,6 +8979,7 @@ td .badge-tag {
    - Work Distribution: Freeze Style Code & Item (Cols 1-3)
    ==================================================================== */
 @media (min-width: 992px) {
+
   /* ------------------------------------------------------------------
      1. PAYMENT SHEET (#table-rate-approval) FREEZE PANES (COLS 1-4)
      Col 1: S.NO (48px)
@@ -9003,6 +9004,7 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   #table-rate-approval thead th:nth-child(2) {
     position: sticky !important;
     left: 48px !important;
@@ -9014,6 +9016,7 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   #table-rate-approval thead th:nth-child(3) {
     position: sticky !important;
     left: 188px !important;
@@ -9025,6 +9028,7 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   #table-rate-approval thead th:nth-child(4) {
     position: sticky !important;
     left: 273px !important;
@@ -9049,6 +9053,7 @@ td .badge-tag {
     max-width: 48px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-rate-approval tbody td:not([colspan]):nth-child(2) {
     position: sticky !important;
     left: 48px !important;
@@ -9058,6 +9063,7 @@ td .badge-tag {
     max-width: 140px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-rate-approval tbody td:not([colspan]):nth-child(3) {
     position: sticky !important;
     left: 188px !important;
@@ -9067,6 +9073,7 @@ td .badge-tag {
     max-width: 85px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-rate-approval tbody td:not([colspan]):nth-child(4) {
     position: sticky !important;
     left: 273px !important;
@@ -9110,12 +9117,14 @@ td .badge-tag {
     background-color: #ffffff !important;
     color: #0f172a !important;
   }
+
   [data-theme="light"] #table-rate-approval tbody tr:hover td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-rate-approval tbody tr:hover td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-rate-approval tbody tr:hover td:not([colspan]):nth-child(3),
   [data-theme="light"] #table-rate-approval tbody tr:hover td:not([colspan]):nth-child(4) {
     background-color: #f1f5f9 !important;
   }
+
   [data-theme="light"] #table-rate-approval tbody tr.row-closed td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-rate-approval tbody tr.row-closed td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-rate-approval tbody tr.row-closed td:not([colspan]):nth-child(3),
@@ -9123,10 +9132,12 @@ td .badge-tag {
     background-color: #e2efda !important;
     color: #1e4620 !important;
   }
+
   [data-theme="light"] #table-rate-approval tbody td.cell-style-flagged:not([colspan]):nth-child(2) {
     background-color: #f8d7da !important;
     color: #721c24 !important;
   }
+
   [data-theme="light"] #table-rate-approval thead th:nth-child(4),
   [data-theme="light"] #table-rate-approval tbody td:not([colspan]):nth-child(4) {
     border-right: 2px solid #94a3b8 !important;
@@ -9155,6 +9166,7 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   #table-work-distribution thead th:nth-child(2) {
     position: sticky !important;
     left: 48px !important;
@@ -9166,6 +9178,7 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   #table-work-distribution thead th:nth-child(3) {
     position: sticky !important;
     left: 188px !important;
@@ -9190,6 +9203,7 @@ td .badge-tag {
     max-width: 48px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-work-distribution tbody td:not([colspan]):nth-child(2) {
     position: sticky !important;
     left: 48px !important;
@@ -9199,6 +9213,7 @@ td .badge-tag {
     max-width: 140px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-work-distribution tbody td:not([colspan]):nth-child(3) {
     position: sticky !important;
     left: 188px !important;
@@ -9225,17 +9240,20 @@ td .badge-tag {
     background-color: #f8cbad !important;
     color: #1f2937 !important;
   }
+
   [data-theme="light"] #table-work-distribution tbody td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-work-distribution tbody td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-work-distribution tbody td:not([colspan]):nth-child(3) {
     background-color: #ffffff !important;
     color: #0f172a !important;
   }
+
   [data-theme="light"] #table-work-distribution tbody tr:hover td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-work-distribution tbody tr:hover td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-work-distribution tbody tr:hover td:not([colspan]):nth-child(3) {
     background-color: #f1f5f9 !important;
   }
+
   [data-theme="light"] #table-work-distribution thead th:nth-child(3),
   [data-theme="light"] #table-work-distribution tbody td:not([colspan]):nth-child(3) {
     border-right: 2px solid #94a3b8 !important;
@@ -9284,6 +9302,7 @@ td .badge-tag {
     background-color: var(--table-col-header-bg) !important;
     color: var(--table-col-header-text) !important;
   }
+
   #table-master-inventory thead tr.column-header th:nth-child(2) {
     position: sticky !important;
     left: 45px !important;
@@ -9295,6 +9314,7 @@ td .badge-tag {
     background-color: var(--table-col-header-bg) !important;
     color: var(--table-col-header-text) !important;
   }
+
   #table-master-inventory thead tr.column-header th:nth-child(3) {
     position: sticky !important;
     left: 180px !important;
@@ -9306,6 +9326,7 @@ td .badge-tag {
     background-color: var(--table-col-header-bg) !important;
     color: var(--table-col-header-text) !important;
   }
+
   #table-master-inventory thead tr.column-header th:nth-child(4) {
     position: sticky !important;
     left: 265px !important;
@@ -9330,6 +9351,7 @@ td .badge-tag {
     max-width: 45px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-master-inventory tbody td:not([colspan]):nth-child(2) {
     position: sticky !important;
     left: 45px !important;
@@ -9339,6 +9361,7 @@ td .badge-tag {
     max-width: 135px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-master-inventory tbody td:not([colspan]):nth-child(3) {
     position: sticky !important;
     left: 180px !important;
@@ -9348,6 +9371,7 @@ td .badge-tag {
     max-width: 85px !important;
     background-color: var(--bg-card, #111827) !important;
   }
+
   #table-master-inventory tbody td:not([colspan]):nth-child(4) {
     position: sticky !important;
     left: 265px !important;
@@ -9372,9 +9396,11 @@ td .badge-tag {
   [data-theme="light"] #table-master-inventory thead tr.group-header th:nth-child(1) {
     border-right: 2px solid #cbd5e1 !important;
   }
+
   [data-theme="light"] #table-master-inventory thead tr.column-header th:nth-child(4) {
     border-right: 2px solid #cbd5e1 !important;
   }
+
   [data-theme="light"] #table-master-inventory tbody td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-master-inventory tbody td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-master-inventory tbody td:not([colspan]):nth-child(3),
@@ -9382,12 +9408,14 @@ td .badge-tag {
     background-color: #ffffff !important;
     color: #0f172a !important;
   }
+
   [data-theme="light"] #table-master-inventory tbody tr:hover td:not([colspan]):nth-child(1),
   [data-theme="light"] #table-master-inventory tbody tr:hover td:not([colspan]):nth-child(2),
   [data-theme="light"] #table-master-inventory tbody tr:hover td:not([colspan]):nth-child(3),
   [data-theme="light"] #table-master-inventory tbody tr:hover td:not([colspan]):nth-child(4) {
     background-color: #f1f5f9 !important;
   }
+
   [data-theme="light"] #table-master-inventory tbody td:not([colspan]):nth-child(4) {
     border-right: 2px solid #cbd5e1 !important;
   }
@@ -9748,7 +9776,7 @@ td .badge-tag {
     padding: 0 !important;
   }
 
-  body.is-printing-parcha > *:not(#printable-contractor-parcha-root) {
+  body.is-printing-parcha>*:not(#printable-contractor-parcha-root) {
     display: none !important;
   }
 
@@ -9767,4 +9795,275 @@ td .badge-tag {
     border: none !important;
     padding: 0 !important;
   }
+}
+
+/* ====================================================================
+   CONTRACTOR WAGES, 60/40 COMMISSION & JOINT STYLE SPLIT MODULE
+   ==================================================================== */
+.wages-hero-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.15rem;
+  margin-bottom: 0.9rem;
+}
+
+.wages-hero-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(56, 189, 248, 0.18));
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+}
+
+.wages-controls-and-kpi-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 1fr) minmax(420px, 1.85fr);
+  gap: 0.9rem;
+  margin-bottom: 0.9rem;
+}
+
+@media (max-width: 1120px) {
+  .wages-controls-and-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wages-controls-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.wages-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: 0.65rem;
+}
+
+@media (max-width: 900px) {
+  .wages-kpi-strip {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  }
+}
+
+.wages-kpi-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.wages-kpi-box.highlight-primary {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(16, 185, 129, 0.04));
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.wages-kpi-box.highlight-head {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.14), rgba(245, 158, 11, 0.06));
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.wages-kpi-label {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.wages-kpi-val {
+  font-size: 1.08rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: var(--text-main);
+}
+
+.wages-kpi-box.highlight-primary .wages-kpi-val {
+  color: #10b981;
+}
+
+.wages-kpi-box.highlight-head .wages-kpi-val {
+  color: #f43f5e;
+}
+
+.wages-kpi-sub {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+/* Excel-Style Sheet Sub-Tabs */
+.wages-sheet-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding: 0.45rem 0.5rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-bottom: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.wages-subtab-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.42rem 0.85rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  transition: all 0.15s ease;
+}
+
+.wages-subtab-btn:hover {
+  border-color: var(--primary);
+  color: var(--text-main);
+}
+
+.wages-subtab-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  box-shadow: 0 2px 8px var(--primary-glow, rgba(16, 185, 129, 0.25));
+}
+
+.wages-subtab-btn.joint-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #f59e0b;
+}
+
+.wages-subtab-btn.joint-warn.active {
+  background: #d97706;
+  border-color: #d97706;
+  color: #fff;
+}
+
+.wages-subtab-count {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.22);
+}
+
+#wages-table-container {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  max-height: 68vh;
+  overflow: auto;
+}
+
+/* Excel-Style Grid Format for Contractor Wages Table */
+.wages-sheet-table {
+  border-collapse: collapse !important;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.wages-sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: var(--bg-card-hover, #1e293b) !important;
+  border: 1px solid rgba(148, 163, 184, 0.35) !important;
+  white-space: nowrap;
+  padding: 0.55rem 0.6rem !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12);
+}
+
+.wages-sheet-table tbody td,
+.wages-sheet-table tfoot td {
+  border: 1px solid rgba(148, 163, 184, 0.28) !important;
+  padding: 0.32rem 0.5rem !important;
+  vertical-align: middle;
+}
+
+.wages-sheet-table tbody tr:hover td {
+  background: rgba(56, 189, 248, 0.04);
+}
+
+.wages-sheet-table tfoot td {
+  background: var(--bg-card-hover, #1e293b);
+  white-space: nowrap;
+  padding: 0.5rem 0.6rem !important;
+}
+
+.wages-inline-num {
+  width: 78px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 3px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+}
+
+.wages-inline-num:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--bg-input);
+  box-shadow: 0 0 0 2px var(--primary-glow, rgba(16, 185, 129, 0.25));
+}
+
+.wages-inline-text {
+  width: 100%;
+  min-width: 170px;
+  font-size: 0.78rem;
+  padding: 4px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-main);
+}
+
+.wages-inline-text:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--bg-input);
+  box-shadow: 0 0 0 2px var(--primary-glow, rgba(16, 185, 129, 0.25));
+}
+
+.split-info-banner {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.65rem;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.9rem;
+}
+
+.split-info-label {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
 }
