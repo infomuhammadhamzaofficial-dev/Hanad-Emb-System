@@ -10067,3 +10067,52 @@ td .badge-tag {
   color: var(--text-muted);
   text-transform: uppercase;
 }
+
+/* ==================================================================== */
+/* GLOBAL SELECTED / CLICKED ROW HIGHLIGHT ACROSS ALL TABLES            */
+/* ==================================================================== */
+table tbody tr.cf-row-selected,
+table tbody tr.cf-row-selected:hover,
+table tbody tr.cf-row-selected > td,
+table tbody tr.cf-row-selected:hover > td,
+table tbody tr.cf-row-selected > th,
+table tbody tr.cf-row-selected:hover > th,
+body #table-master-inventory tbody tr.cf-row-selected td:not([colspan]),
+body #table-master-inventory tbody tr.cf-row-selected:hover td:not([colspan]),
+body #table-work-distribution tbody tr.cf-row-selected td:not([colspan]),
+body #table-work-distribution tbody tr.cf-row-selected:hover td:not([colspan]),
+body #table-rate-approval tbody tr.cf-row-selected td:not([colspan]),
+body #table-rate-approval tbody tr.cf-row-selected:hover td:not([colspan]) {
+  background-color: #1b2e4b !important;
+  background-color: color-mix(in srgb, var(--primary, #3b82f6) 24%, #111827) !important;
+  box-shadow: inset 0 1px 0 rgba(96, 165, 250, 0.75), inset 0 -1px 0 rgba(96, 165, 250, 0.75) !important;
+}
+
+table tbody tr.cf-row-selected > td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary, #3b82f6), inset 0 1px 0 rgba(96, 165, 250, 0.75), inset 0 -1px 0 rgba(96, 165, 250, 0.75) !important;
+}
+
+[data-theme="light"] table tbody tr.cf-row-selected,
+[data-theme="light"] table tbody tr.cf-row-selected:hover,
+[data-theme="light"] table tbody tr.cf-row-selected > td,
+[data-theme="light"] table tbody tr.cf-row-selected:hover > td,
+[data-theme="light"] table tbody tr.cf-row-selected > th,
+[data-theme="light"] table tbody tr.cf-row-selected:hover > th,
+body[data-theme="light"] #table-master-inventory tbody tr.cf-row-selected td:not([colspan]),
+body[data-theme="light"] #table-master-inventory tbody tr.cf-row-selected:hover td:not([colspan]),
+body[data-theme="light"] #table-work-distribution tbody tr.cf-row-selected td:not([colspan]),
+body[data-theme="light"] #table-work-distribution tbody tr.cf-row-selected:hover td:not([colspan]),
+body[data-theme="light"] #table-rate-approval tbody tr.cf-row-selected td:not([colspan]),
+body[data-theme="light"] #table-rate-approval tbody tr.cf-row-selected:hover td:not([colspan]),
+html[data-theme="light"] #table-master-inventory tbody tr.cf-row-selected td:not([colspan]),
+html[data-theme="light"] #table-work-distribution tbody tr.cf-row-selected td:not([colspan]),
+html[data-theme="light"] #table-rate-approval tbody tr.cf-row-selected td:not([colspan]) {
+  background-color: #dbeafe !important;
+  background-color: color-mix(in srgb, var(--primary, #2563eb) 18%, #ffffff) !important;
+  color: #0f172a !important;
+  box-shadow: inset 0 1.5px 0 rgba(37, 99, 235, 0.65), inset 0 -1.5px 0 rgba(37, 99, 235, 0.65) !important;
+}
+
+[data-theme="light"] table tbody tr.cf-row-selected > td:first-child {
+  box-shadow: inset 4px 0 0 var(--primary, #2563eb), inset 0 1.5px 0 rgba(37, 99, 235, 0.65), inset 0 -1.5px 0 rgba(37, 99, 235, 0.65) !important;
+}

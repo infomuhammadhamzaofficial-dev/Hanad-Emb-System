@@ -16709,3 +16709,89 @@ function printContractorWagesSheet(selectedIndices = null, showHead40 = false) {
     printRoot.innerHTML = "";
   }, 400);
 }
+
+// ====================================================================
+// GLOBAL TABLE ROW CLICK HIGHLIGHT (SCROLL-SAFE ACROSS ALL TABLES)
+// ====================================================================
+(function initGlobalTableRowHighlight() {
+  if (window.__cfRowHighlightBound) return;
+  window.__cfRowHighlightBound = true;
+
+  let lastScrollTs = 0;
+  let pointerDownTs = 0;
+  let preserveOnNextClick = false;
+
+  function isScrollControl(target) {
+    if (!target || typeof target.closest !== "function") return false;
+    return !!target.closest(".btn-table-scroll, #btn-scroll-table-left, #btn-scroll-table-right, [data-scroll-target]");
+  }
+
+  function isScrollbarPoint(e) {
+    const t = e.target;
+    if (!t) return false;
+    if (t === document.documentElement || t === document.body) {
+      if (e.clientX >= document.documentElement.clientWidth || e.clientY >= document.documentElement.clientHeight) {
+        return true;
+      }
+    }
+    if (t.nodeType === 1 && typeof t.getBoundingClientRect === "function") {
+      const hasV = t.scrollHeight > t.clientHeight;
+      const hasH = t.scrollWidth > t.clientWidth;
+      if (hasV || hasH) {
+        const rect = t.getBoundingClientRect();
+        const rightContentEdge = rect.left + t.clientLeft + t.clientWidth;
+        const bottomContentEdge = rect.top + t.clientTop + t.clientHeight;
+        if (hasV && e.clientX >= rightContentEdge && e.clientX <= rect.right + 2) return true;
+        if (hasH && e.clientY >= bottomContentEdge && e.clientY <= rect.bottom + 2) return true;
+      }
+    }
+    return false;
+  }
+
+  function isSelectableTableRow(tr) {
+    if (!tr) return false;
+    if (tr.children.length === 1 && tr.children[0].hasAttribute("colspan")) return false;
+    return true;
+  }
+
+  function clearRowSelection() {
+    document.querySelectorAll("table tbody tr.cf-row-selected").forEach(row => {
+      row.classList.remove("cf-row-selected");
+    });
+  }
+
+  document.addEventListener("scroll", () => {
+    lastScrollTs = Date.now();
+  }, true);
+
+  window.addEventListener("scroll", () => {
+    lastScrollTs = Date.now();
+  }, { passive: true });
+
+  document.addEventListener("mousedown", (e) => {
+    pointerDownTs = Date.now();
+    preserveOnNextClick = isScrollControl(e.target) || isScrollbarPoint(e);
+  }, true);
+
+  document.addEventListener("click", (e) => {
+    const scrolledDuringClick = pointerDownTs > 0 && lastScrollTs >= pointerDownTs;
+    if (preserveOnNextClick || scrolledDuringClick || isScrollControl(e.target) || isScrollbarPoint(e)) {
+      preserveOnNextClick = false;
+      return;
+    }
+
+    const clickedRow = e.target && typeof e.target.closest === "function"
+      ? e.target.closest("table tbody tr")
+      : null;
+
+    if (clickedRow && isSelectableTableRow(clickedRow)) {
+      if (!clickedRow.classList.contains("cf-row-selected")) {
+        clearRowSelection();
+        clickedRow.classList.add("cf-row-selected");
+      }
+      return;
+    }
+
+    clearRowSelection();
+  }, true);
+})();
