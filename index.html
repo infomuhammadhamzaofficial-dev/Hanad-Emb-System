@@ -33,7 +33,7 @@
   <title>CraftFlow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=73">
+  <link rel="stylesheet" href="style.css?v=76">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -3092,6 +3092,9 @@
               <label for="entry-contractor">Contractor Name *:</label>
               <input type="text" class="app-input" id="entry-contractor" list="contractors-datalist"
                 placeholder="e.g. Touseef, Asif" required tabindex="3">
+              <small id="entry-contractor-lock-hint" style="display: none; color: var(--text-muted); font-size: 0.71rem; margin-top: 3px;">
+                🔒 Contractor Name can only be changed from <strong>Master Inventory</strong> or <strong>Work Distribution</strong>
+              </small>
               <datalist id="contractors-datalist"></datalist>
             </div>
 
@@ -3379,7 +3382,7 @@
   <!-- ============================================================== -->
   <!-- MODAL: WARNING & OVER-DISPATCH CONFIRMATION DIALOG             -->
   <!-- ============================================================== -->
-  <div class="modal-backdrop" id="modal-confirm-dialog" style="z-index: 250;">
+  <div class="modal-backdrop" id="modal-confirm-dialog" style="z-index: 9999;">
     <div class="modal-card"
       style="max-width: 520px; border-top: 4px solid var(--accent-rose); box-shadow: 0 20px 40px rgba(0,0,0,0.6);">
       <div class="modal-header" style="background: rgba(244, 63, 94, 0.08);">
@@ -3409,8 +3412,8 @@
           <!-- Dynamic key-value pairs -->
         </div>
 
-        <div
-          style="background: rgba(245, 158, 11, 0.12); border-left: 3px solid #f59e0b; padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); font-size: 0.8rem; color: #fde68a; line-height: 1.4;">
+        <div class="confirm-warning-note-box"
+          style="background: rgba(245, 158, 11, 0.14); border-left: 3px solid #f59e0b; padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); font-size: 0.8rem; line-height: 1.4;">
           <strong>⚠️ Warning:</strong> <span id="confirm-dialog-urdu-note">The entered quantity exceeds the recorded
             balance. Are you sure you want to proceed and save?</span>
         </div>
@@ -3511,11 +3514,15 @@
             </div>
           </div>
 
-          <!-- Contractor -->
+          <!-- Contractor (Read-Only: only Master Inventory / Work Distribution may alter contractor) -->
           <div class="form-group" style="margin-bottom: 0.85rem;">
-            <label for="edit-log-contractor">Contractor Name *:</label>
-            <input type="text" class="app-input" id="edit-log-contractor" required placeholder="e.g. Touseef, Naveed"
-              list="contractors-datalist">
+            <label for="edit-log-contractor">Contractor Name (View Only):</label>
+            <input type="text" class="app-input" id="edit-log-contractor" readonly
+              style="opacity: 0.78; cursor: not-allowed; background: var(--bg-surface);"
+              placeholder="e.g. Touseef, Naveed" title="Contractor Name can only be changed from Master Inventory or Work Distribution">
+            <small style="color: var(--text-muted); font-size: 0.71rem; margin-top: 3px; display: block;">
+              🔒 Contractor Name can only be changed from <strong>Master Inventory</strong> or <strong>Work Distribution</strong>
+            </small>
           </div>
 
           <!-- Quantities (Dynamically adjusted based on type) -->
@@ -6014,13 +6021,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=73"></script>
-  <script src="db.js?v=73"></script>
-  <script src="app.js?v=73"></script>
+  <script src="data.js?v=76"></script>
+  <script src="db.js?v=76"></script>
+  <script src="app.js?v=76"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=73').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=76').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

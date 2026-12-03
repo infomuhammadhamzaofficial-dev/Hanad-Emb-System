@@ -2578,7 +2578,7 @@ class DatabaseService {
     if (updatedData.sr_no !== undefined) item.sr_no = parseInt(updatedData.sr_no, 10) || item.sr_no;
     if (updatedData.style_code) item.style_code = updatedData.style_code.trim();
     if (updatedData.category) item.category = updatedData.category.trim();
-    if (updatedData.contractor_name !== undefined) item.contractor_name = updatedData.contractor_name.trim();
+    // Contractor name cannot be changed from Receiving Log Edit (only from Master Inventory or Work Distribution)
     if (updatedData.cut_qty !== undefined) item.cut_qty = parseInt(updatedData.cut_qty, 10) || 0;
     if (updatedData.received_qty !== undefined) item.received_qty = parseInt(updatedData.received_qty, 10) || 0;
     if (updatedData.date_receive !== undefined) item.date_receive = updatedData.date_receive.trim();
@@ -2587,39 +2587,11 @@ class DatabaseService {
 
     this.saveReceivingLogs(list);
 
-    if (item.contractor_name) {
-      this.ensureContractorExists(item.contractor_name);
-    }
-
     // Clear cached contractor lookups so edits reflect immediately
     this._styleContractorCache = {};
 
-    // Auto-propagate contractor name change from Receiving -> Dispatch Log (same Style + Category)
-    let disUpdatedCount = 0;
-    if (updatedData.contractor_name !== undefined && item.contractor_name) {
-      const disList = this.getDispatchLogs();
-      const sLow = (item.style_code || "").trim().toLowerCase();
-      const cLow = (item.category || "").trim().toLowerCase();
-      let disModified = false;
-      disList.forEach(d => {
-        if (
-          (d.style_code || "").trim().toLowerCase() === sLow &&
-          (d.category || "").trim().toLowerCase() === cLow &&
-          (d.contractor_name || "").trim() !== item.contractor_name
-        ) {
-          d.contractor_name = item.contractor_name;
-          disModified = true;
-          disUpdatedCount++;
-        }
-      });
-      if (disModified) {
-        this.saveDispatchLogs(disList);
-      }
-    }
-
-    // Recalculate Master for new style+category
+    // Recalculate Master for new style+category WITHOUT altering contractor_name
     const newMaster = this.recalculateMasterForStyleAndCategory(item.style_code, item.category, {
-      contractor_name: item.contractor_name,
       cut_qty: item.cut_qty,
       date_receive: item.date_receive,
       challan_rec: item.challan_rec,
@@ -2632,9 +2604,9 @@ class DatabaseService {
     }
 
     // Sync to Neon asynchronously in background (zero lag)
-    this.pushUpdateReceivingLogToNeonAsync(item, newMaster, updatedData.contractor_name !== undefined);
+    this.pushUpdateReceivingLogToNeonAsync(item, newMaster, false);
 
-    return { success: true, record: item, masterRecord: newMaster, dispatchUpdated: disUpdatedCount };
+    return { success: true, record: item, masterRecord: newMaster, dispatchUpdated: 0 };
   }
 
   async pushUpdateReceivingLogToNeonAsync(item, newMaster, propagateContractorToDispatch = false) {
@@ -2861,7 +2833,7 @@ class DatabaseService {
     if (updatedData.sr_no !== undefined) item.sr_no = parseInt(updatedData.sr_no, 10) || item.sr_no;
     if (updatedData.style_code) item.style_code = updatedData.style_code.trim();
     if (updatedData.category) item.category = updatedData.category.trim();
-    if (updatedData.contractor_name !== undefined) item.contractor_name = updatedData.contractor_name.trim();
+    // Contractor name cannot be changed from Dispatch Log Edit (only from Master Inventory or Work Distribution)
     if (updatedData.dispatch_qty !== undefined) item.dispatch_qty = parseInt(updatedData.dispatch_qty, 10) || 0;
     if (updatedData.date_dispatch !== undefined) item.date_dispatch = updatedData.date_dispatch.trim();
     if (updatedData.challan_dis !== undefined) item.challan_dis = updatedData.challan_dis.trim();
@@ -2869,13 +2841,8 @@ class DatabaseService {
 
     this.saveDispatchLogs(list);
 
-    if (item.contractor_name) {
-      this.ensureContractorExists(item.contractor_name);
-    }
-
-    // Recalculate Master for new style+category
+    // Recalculate Master for new style+category WITHOUT altering contractor_name
     const newMaster = this.recalculateMasterForStyleAndCategory(item.style_code, item.category, {
-      contractor_name: item.contractor_name,
       date_dispatch: item.date_dispatch,
       challan_dis: item.challan_dis,
       remarks: item.remarks
@@ -4027,6 +3994,9 @@ class DatabaseService {
     };
 
     const cleanLower = trimmed.toLowerCase();
+    if (/^\d+\s*contractors?$/i.test(cleanLower) || cleanLower === "joint") {
+      return true;
+    }
     if (aliasMap[cleanLower] && regLower.includes(aliasMap[cleanLower])) {
       return true;
     }
@@ -4813,56 +4783,142 @@ class DatabaseService {
   }
 
   // -------------------------------------------------------------
-  // PROPAGATE DISTRIBUTION CONTRACTOR ASSIGNMENT TO ALL LOGS & MASTER
-  // When a contractor name is updated or assigned in Work Distribution:
-  // Automatically syncs to Master Inventory, Receiving Log, Dispatch Log,
-  // and Payment Sheet (locally & on Neon PostgreSQL cloud)
+  // UPDATE MASTER METADATA & CONTRACTOR (WITHOUT REQUIRING NEW CHALLAN)
+  // Used when editing an existing style entry from Master Inventory
   // -------------------------------------------------------------
-  async propagateDistributionContractorUpdate(styleCode, newContractor, itemCategory = "") {
+  async updateMasterMetadataAndContractor(id, data = {}) {
+    this._bumpMutationVersion();
+    const list = this.getMasterInventory();
+    const numId = Number(id);
+    const idx = list.findIndex(i => Number(i.id) === numId || String(i.id) === String(id));
+    if (idx === -1) throw new Error(`Master record #${id} not found.`);
+
+    const existing = list[idx];
+    const cleanCode = (data.style_code || existing.style_code || "").trim().toUpperCase();
+    const cleanCat = (data.category || existing.category || "Shirt").trim();
+    const cleanCont = data.contractor_name !== undefined
+      ? _formatProperCase(String(data.contractor_name || "").trim())
+      : existing.contractor_name;
+    const cutQty = (data.cut_qty !== undefined && data.cut_qty !== "") ? (parseInt(data.cut_qty, 10) || 0) : (existing.cut_qty || 0);
+
+    const updated = {
+      ...existing,
+      style_code: cleanCode,
+      category: cleanCat,
+      contractor_name: cleanCont,
+      cut_qty: cutQty,
+      target_date: data.target_date !== undefined && data.target_date !== "" ? data.target_date : (existing.target_date || ""),
+      remarks: (data.remarks !== undefined && String(data.remarks).trim() !== "") ? String(data.remarks).trim() : (existing.remarks || ""),
+      updated_at: new Date().toISOString()
+    };
+    updated.status = (updated.cut_qty > 0 && (updated.dispatch_from_hemb || 0) >= updated.cut_qty) ? "Completed" : "In Progress";
+
+    list[idx] = { ...updated, ...this.computeRecordBalances(updated) };
+    this.saveMasterInventory(list);
+
+    if (cleanCont) {
+      this.ensureContractorExists(cleanCont);
+    }
+
+    await this.syncMasterRecordToNeon(list[idx]);
+
+    if (cleanCont && cleanCode) {
+      await this.propagateContractorAcrossOperationalTables(cleanCode, cleanCont, cleanCat, { skipMaster: true });
+    }
+
+    return list[idx];
+  }
+
+  // -------------------------------------------------------------
+  // PROPAGATE CONTRACTOR ASSIGNMENT ACROSS OPERATIONAL TABLES
+  // Triggered ONLY from Work Distribution or Master Inventory!
+  // Updates: Master Inventory, Work Distribution, Receiving Log,
+  //          Dispatch Log, & Daily Sheet (locally + Neon Cloud)
+  // NEVER auto-modifies Payment Sheet or Wages & Split!
+  // -------------------------------------------------------------
+  async propagateContractorAcrossOperationalTables(styleCode, newContractor, itemCategory = "", options = {}) {
     if (!styleCode || !newContractor) return;
     const cleanCode = styleCode.trim().toUpperCase();
     const cleanCodeLower = cleanCode.toLowerCase();
-    const cleanCont = newContractor.trim().toUpperCase();
-    const cleanCat = (itemCategory || "").trim().toUpperCase();
+    const cleanCont = _formatProperCase(newContractor.trim());
+    const cleanCat = (itemCategory || "").trim();
     const cleanCatLower = cleanCat.toLowerCase();
+
+    this.ensureContractorExists(cleanCont);
 
     // 1. Clear contractor memory cache immediately
     this._styleContractorCache = {};
     this.clearCache();
 
+    const matchesPair = (rowCode, rowCat) => {
+      const rCode = String(rowCode || "").trim().toLowerCase();
+      if (rCode !== cleanCodeLower) return false;
+      if (!cleanCatLower) return true;
+      const rCat = String(rowCat || "").trim().toLowerCase();
+      return !rCat || rCat === cleanCatLower;
+    };
+
+    const cfg = this.getConfig();
+    const hasNeon = !!(cfg.neonConnectionString || cfg.neonEndpointUrl);
+
     // 2. Update Master Inventory
-    const masterList = this.getMasterInventory();
-    let masterChanged = false;
-    masterList.forEach(m => {
-      const mCode = (m.style_code || "").trim().toLowerCase();
-      const mCat = (m.category || "").trim().toLowerCase();
-      const match = mCode === cleanCodeLower && (!cleanCatLower || mCat === cleanCatLower || cleanCatLower === "SHIRT" || mCat === "");
-      if (match || mCode === cleanCodeLower) {
-        if (m.contractor_name !== cleanCont) {
-          m.contractor_name = cleanCont;
-          m.updated_at = new Date().toISOString();
-          masterChanged = true;
+    if (!options.skipMaster) {
+      const masterList = this.getMasterInventory();
+      let masterChanged = false;
+      masterList.forEach(m => {
+        if (matchesPair(m.style_code, m.category)) {
+          if ((m.contractor_name || "").trim() !== cleanCont) {
+            m.contractor_name = cleanCont;
+            m.updated_at = new Date().toISOString();
+            masterChanged = true;
+          }
         }
+      });
+      if (masterChanged) {
+        this.saveMasterInventory(masterList);
       }
-    });
-    if (masterChanged) {
-      this.saveMasterInventory(masterList);
-      const cfg = this.getConfig();
-      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
+      if (hasNeon) {
         this.executeNeonQuery(
-          `UPDATE master_inventory SET contractor_name = $1, updated_at = CURRENT_TIMESTAMP WHERE TRIM(LOWER(style_code)) = $2;`,
-          [cleanCont, cleanCodeLower]
+          `UPDATE master_inventory SET contractor_name = $1, updated_at = CURRENT_TIMESTAMP
+           WHERE TRIM(LOWER(style_code)) = $2
+             AND ($3 = '' OR TRIM(LOWER(COALESCE(category, ''))) = '' OR TRIM(LOWER(category)) = $3);`,
+          [cleanCont, cleanCodeLower, cleanCatLower]
         ).catch(e => console.warn("Neon master contractor propagation notice:", e));
       }
     }
 
-    // 4. Update Receiving Logs
+    // 3. Update Work Distribution
+    if (!options.skipDistribution) {
+      const distList = this.getWorkDistribution();
+      let distChanged = false;
+      distList.forEach(d => {
+        if (matchesPair(d.style_code, d.item || d.category)) {
+          if ((d.contractor_name || "").trim() !== cleanCont) {
+            d.contractor_name = cleanCont;
+            d.updated_at = new Date().toISOString();
+            distChanged = true;
+          }
+        }
+      });
+      if (distChanged) {
+        this.saveWorkDistribution(distList);
+      }
+      if (hasNeon) {
+        this.executeNeonQuery(
+          `UPDATE work_distribution SET contractor_name = $1
+           WHERE TRIM(LOWER(style_code)) = $2
+             AND ($3 = '' OR TRIM(LOWER(COALESCE(item, ''))) = '' OR TRIM(LOWER(item)) = $3);`,
+          [cleanCont, cleanCodeLower, cleanCatLower]
+        ).catch(e => console.warn("Neon work_distribution contractor propagation notice:", e));
+      }
+    }
+
+    // 4. Update Receiving Logs (including ALL previous entries under old contractors)
     const recList = this.getReceivingLogs();
     let recChanged = false;
     recList.forEach(r => {
-      const rCode = (r.style_code || "").trim().toLowerCase();
-      if (rCode === cleanCodeLower) {
-        if (r.contractor_name !== cleanCont) {
+      if (matchesPair(r.style_code, r.category)) {
+        if ((r.contractor_name || "").trim() !== cleanCont) {
           r.contractor_name = cleanCont;
           recChanged = true;
         }
@@ -4870,22 +4926,22 @@ class DatabaseService {
     });
     if (recChanged) {
       this.saveReceivingLogs(recList);
-      const cfg = this.getConfig();
-      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
-        this.executeNeonQuery(
-          `UPDATE receiving_log SET contractor_name = $1 WHERE TRIM(LOWER(style_code)) = $2;`,
-          [cleanCont, cleanCodeLower]
-        ).catch(e => console.warn("Neon receiving contractor propagation notice:", e));
-      }
+    }
+    if (hasNeon) {
+      this.executeNeonQuery(
+        `UPDATE receiving_log SET contractor_name = $1
+         WHERE TRIM(LOWER(style_code)) = $2
+           AND ($3 = '' OR TRIM(LOWER(COALESCE(category, ''))) = '' OR TRIM(LOWER(category)) = $3);`,
+        [cleanCont, cleanCodeLower, cleanCatLower]
+      ).catch(e => console.warn("Neon receiving contractor propagation notice:", e));
     }
 
-    // 5. Update Dispatch Logs
+    // 5. Update Dispatch Logs (including ALL previous entries under old contractors)
     const disList = this.getDispatchLogs();
     let disChanged = false;
     disList.forEach(d => {
-      const dCode = (d.style_code || "").trim().toLowerCase();
-      if (dCode === cleanCodeLower) {
-        if (d.contractor_name !== cleanCont) {
+      if (matchesPair(d.style_code, d.category)) {
+        if ((d.contractor_name || "").trim() !== cleanCont) {
           d.contractor_name = cleanCont;
           disChanged = true;
         }
@@ -4893,46 +4949,57 @@ class DatabaseService {
     });
     if (disChanged) {
       this.saveDispatchLogs(disList);
-      const cfg = this.getConfig();
-      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
-        this.executeNeonQuery(
-          `UPDATE dispatch_log SET contractor_name = $1 WHERE TRIM(LOWER(style_code)) = $2;`,
-          [cleanCont, cleanCodeLower]
-        ).catch(e => console.warn("Neon dispatch contractor propagation notice:", e));
-      }
+    }
+    if (hasNeon) {
+      this.executeNeonQuery(
+        `UPDATE dispatch_log SET contractor_name = $1
+         WHERE TRIM(LOWER(style_code)) = $2
+           AND ($3 = '' OR TRIM(LOWER(COALESCE(category, ''))) = '' OR TRIM(LOWER(category)) = $3);`,
+        [cleanCont, cleanCodeLower, cleanCatLower]
+      ).catch(e => console.warn("Neon dispatch contractor propagation notice:", e));
     }
 
-    // 6. Update Payment Sheet
-    const payList = this.getPaymentSheets();
-    let payChanged = false;
-    payList.forEach(p => {
-      const pCode = (p.style_code || "").trim().toLowerCase();
-      if (pCode === cleanCodeLower) {
-        if (p.contractor_name !== cleanCont) {
-          p.contractor_name = cleanCont;
-          p.updated_at = new Date().toISOString();
-          payChanged = true;
+    // 6. Update Daily Sheet (final_style_report) stored entries
+    const finalList = this._memCache[DB_KEYS.FINAL_STYLES] || [];
+    let finalChanged = false;
+    if (Array.isArray(finalList)) {
+      finalList.forEach(f => {
+        if (matchesPair(f.style_code, f.category)) {
+          if ((f.contractor_name || "").trim() !== cleanCont) {
+            f.contractor_name = cleanCont;
+            finalChanged = true;
+          }
         }
-      }
-    });
-    if (payChanged) {
-      this.savePaymentSheets(payList);
-      const cfg = this.getConfig();
-      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
-        this.executeNeonQuery(
-          `UPDATE payment_sheet SET contractor_name = $1, updated_at = CURRENT_TIMESTAMP WHERE TRIM(LOWER(style_code)) = $2;`,
-          [cleanCont, cleanCodeLower]
-        ).catch(e => console.warn("Neon payment contractor propagation notice:", e));
+      });
+      if (finalChanged) {
+        this.saveFinalStyles(finalList);
       }
     }
+    if (hasNeon) {
+      this.executeNeonQuery(
+        `UPDATE final_style_report SET contractor_name = $1
+         WHERE TRIM(LOWER(style_code)) = $2
+           AND ($3 = '' OR TRIM(LOWER(COALESCE(category, ''))) = '' OR TRIM(LOWER(category)) = $3);`,
+        [cleanCont, cleanCodeLower, cleanCatLower]
+      ).catch(() => null);
+    }
 
+    // NOTE: Payment Sheet (payment_sheet) & Wages & Split (contractor_pay_splits)
+    // are intentionally EXCLUDED and NEVER auto-modified!
     this.clearCache();
+  }
+
+  async propagateDistributionContractorUpdate(styleCode, newContractor, itemCategory = "") {
+    return this.propagateContractorAcrossOperationalTables(styleCode, newContractor, itemCategory, {
+      skipDistribution: true
+    });
   }
 
   // -------------------------------------------------------------
   // AUTO-SYNC ALL DISTRIBUTION CONTRACTORS ACROSS SHEETS
   // Scans work_distribution and enforces contractor consistency
   // on master_inventory, receiving_log, and dispatch_log
+  // (Payment Sheet & Wages & Split are NEVER auto-modified)
   // -------------------------------------------------------------
   syncAllDistributionContractorsToLogsAndMaster({ skipBump = false } = {}) {
     try {
@@ -4952,9 +5019,9 @@ class DatabaseService {
       distList.forEach(d => {
         const code = (d.style_code || "").trim().toLowerCase();
         const cat = (d.item || "SHIRT").trim().toLowerCase();
-        const cont = (d.contractor_name || "").trim().toUpperCase();
-        if (code && cont && cont !== "UNASSIGNED" && cont !== "-") {
-          distMap.set(`${code}:::${cat}`, cont);
+        const rawCont = (d.contractor_name || "").trim();
+        if (code && rawCont && rawCont.toUpperCase() !== "UNASSIGNED" && rawCont !== "-") {
+          distMap.set(`${code}:::${cat}`, _formatProperCase(rawCont));
         }
       });
 
@@ -4963,7 +5030,7 @@ class DatabaseService {
         masterList.forEach(m => {
           const mCode = (m.style_code || "").trim().toLowerCase();
           const mCat = (m.category || "SHIRT").trim().toLowerCase();
-          if (mCode === codeLower && mCat === catLower && m.contractor_name !== cont) {
+          if (mCode === codeLower && mCat === catLower && (m.contractor_name || "").trim() !== cont) {
             m.contractor_name = cont;
             masterModified = true;
           }
@@ -4971,7 +5038,7 @@ class DatabaseService {
         recList.forEach(r => {
           const rCode = (r.style_code || "").trim().toLowerCase();
           const rCat = (r.category || "SHIRT").trim().toLowerCase();
-          if (rCode === codeLower && rCat === catLower && r.contractor_name !== cont) {
+          if (rCode === codeLower && rCat === catLower && (r.contractor_name || "").trim() !== cont) {
             r.contractor_name = cont;
             recModified = true;
           }
@@ -4979,7 +5046,7 @@ class DatabaseService {
         disList.forEach(d => {
           const dCode = (d.style_code || "").trim().toLowerCase();
           const dCat = (d.category || "SHIRT").trim().toLowerCase();
-          if (dCode === codeLower && dCat === catLower && d.contractor_name !== cont) {
+          if (dCode === codeLower && dCat === catLower && (d.contractor_name || "").trim() !== cont) {
             d.contractor_name = cont;
             disModified = true;
           }

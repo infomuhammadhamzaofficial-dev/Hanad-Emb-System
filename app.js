@@ -3073,7 +3073,7 @@ function renderFinalStyleSheet() {
     }
 
     const editBtn = (canEdit && masterItem)
-      ? `<button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.72rem; font-weight: 600;" onclick="editMasterEntry(${masterItem.id})" title="Edit style entry in Master">✏️ Edit</button>`
+      ? `<button type="button" class="btn btn-secondary btn-sm" style="padding: 2px 8px; font-size: 0.72rem; font-weight: 600;" onclick="editMasterEntry(${masterItem.id}, 'daily')" title="Edit style entry in Master">✏️ Edit</button>`
       : '';
     const deleteBtn = canDelete
       ? `<button type="button" class="btn btn-secondary btn-sm" style="color: var(--accent-rose); padding: 2px 7px; font-size: 0.72rem; font-weight: 700;" onclick="removeFinalStyleRow(${item.s_no})" title="Remove from Daily Sheet">✕</button>`
@@ -5280,13 +5280,18 @@ function handleLiveStyleFetch() {
 
     // Auto-fill contractor (check master first, then distribution sheet!)
     const contInp = document.getElementById("entry-contractor");
+    let resolvedCont = "";
     if (existing.contractor_name && existing.contractor_name !== "Unassigned" && existing.contractor_name !== "-") {
-      if (contInp) contInp.value = toProperCase(existing.contractor_name);
+      resolvedCont = toProperCase(existing.contractor_name);
     } else {
       const distInfo = window.db.getContractorForStyle(code, cat);
-      if (distInfo && distInfo.contractor_name && contInp) {
-        contInp.value = toProperCase(distInfo.contractor_name);
+      if (distInfo && distInfo.contractor_name) {
+        resolvedCont = toProperCase(distInfo.contractor_name);
       }
+    }
+    if (contInp && resolvedCont) contInp.value = resolvedCont;
+    if (typeof syncEntryContractorLockState === "function") {
+      syncEntryContractorLockState(window._masterEntrySourceTab !== "master" && !!resolvedCont);
     }
 
     if (existing.cut_qty) document.getElementById("entry-cut-qty").value = existing.cut_qty;
@@ -5320,6 +5325,11 @@ function handleLiveStyleFetch() {
     const contInp = document.getElementById("entry-contractor");
     if (distInfo && distInfo.contractor_name && contInp) {
       contInp.value = toProperCase(distInfo.contractor_name);
+      if (typeof syncEntryContractorLockState === "function") {
+        syncEntryContractorLockState(window._masterEntrySourceTab !== "master");
+      }
+    } else if (typeof syncEntryContractorLockState === "function") {
+      syncEntryContractorLockState(false);
     }
   }
 
@@ -5425,6 +5435,7 @@ function showWarningConfirmModal({
       resolve(confirm(`${message}\n\nDo you want to proceed anyway?`));
       return;
     }
+    modal.style.zIndex = "9999";
 
     document.getElementById("confirm-dialog-title").textContent = title;
     document.getElementById("confirm-dialog-subtitle").textContent = subtitle;
@@ -5479,7 +5490,24 @@ function showWarningConfirmModal({
   });
 }
 
-function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving") {
+function syncEntryContractorLockState(shouldLock) {
+  const contEl = document.getElementById("entry-contractor");
+  const hintEl = document.getElementById("entry-contractor-lock-hint");
+  if (!contEl) return;
+  if (shouldLock) {
+    contEl.readOnly = true;
+    contEl.style.opacity = "0.78";
+    contEl.style.cursor = "not-allowed";
+    if (hintEl) hintEl.style.display = "block";
+  } else {
+    contEl.readOnly = false;
+    contEl.style.opacity = "";
+    contEl.style.cursor = "";
+    if (hintEl) hintEl.style.display = "none";
+  }
+}
+
+function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving", sourceContext = null) {
   if (itemToEdit && !window.db.canUserPerformAction("can_edit")) {
     showToast("Permission Denied: You do not have permission to edit records.", "error");
     return;
@@ -5488,6 +5516,15 @@ function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving") {
     showToast("Permission Denied: You do not have permission to create records.", "error");
     return;
   }
+
+  const activeTabEl = document.querySelector(".tab-view.active");
+  const resolvedSource = sourceContext || (
+    activeTabEl?.id === "receiving-log-view" ? "receiving" :
+    activeTabEl?.id === "dispatch-log-view" ? "dispatch" :
+    activeTabEl?.id === "final-style-view" ? "daily" : "master"
+  );
+  window._masterEntrySourceTab = resolvedSource;
+  window._masterEditingOrigContractor = itemToEdit ? toProperCase(itemToEdit.contractor_name || "") : "";
 
   const form = document.getElementById("form-master-entry");
   form.reset();
@@ -5524,6 +5561,7 @@ function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving") {
     const targetInput = document.getElementById("entry-target-date");
     if (targetInput) targetInput.value = itemToEdit.target_date || "";
     setFormMode(preferredMode === "dispatch" ? "dispatch" : "receiving");
+    syncEntryContractorLockState(resolvedSource !== "master");
   } else {
     title.textContent = "Style Production & Balance Entry";
     idInput.value = "";
@@ -5542,6 +5580,7 @@ function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving") {
       targetInput.value = defTarget.toISOString().split("T")[0];
     }
     setFormMode(preferredMode === "dispatch" ? "dispatch" : "receiving");
+    syncEntryContractorLockState(false);
   }
 
   const alertBox = document.getElementById("modal-form-alert");
@@ -5576,6 +5615,54 @@ function showFormSuccess(msg) {
     alertBox.style.color = "#34d399";
     alertBox.innerHTML = `${msg}<br><span style='font-size:0.75rem; opacity:0.85;'>Form cleared. Date preserved. Ready for next entry!</span>`;
   }
+}
+
+function isStyleDistributedToContractor(styleCode, category) {
+  const sLow = String(styleCode || "").trim().toLowerCase();
+  const cLow = String(category || "").trim().toLowerCase();
+  if (!sLow) return false;
+  const distList = window.db.getWorkDistribution();
+  return distList.some(d => {
+    const dCode = (d.style_code || "").trim().toLowerCase();
+    const dItem = (d.item || "").trim().toLowerCase();
+    const dCont = (d.contractor_name || "").trim();
+    if (dCode !== sLow || !dCont || dCont === "-" || dCont.toLowerCase() === "unassigned") return false;
+    return !cLow || !dItem || dItem === cLow;
+  });
+}
+
+async function confirmUndistributedReceivingWarning(styleCode, category, recQty, contractorName) {
+  return await showWarningConfirmModal({
+    title: "Work Distribution Warning (Style Not Distributed)",
+    subtitle: `Style: ${styleCode} [${category}]`,
+    message: `Style <strong>${escapeHtml(styleCode)} [${escapeHtml(category)}]</strong> has not been distributed to any contractor in <strong>Work Distribution</strong> yet.<br><br>Do you still want to record a <strong>Receiving Entry (${Number(recQty || 0).toLocaleString()} pcs)</strong>?`,
+    details: [
+      { label: "Style & Category", value: `${styleCode} [${category}]` },
+      { label: "Work Distribution", value: "Not Distributed Yet", color: "#f43f5e" },
+      { label: "Entered Contractor", value: contractorName || "-" },
+      { label: "Attempted Receiving", value: `${Number(recQty || 0).toLocaleString()} pcs`, color: "#f59e0b" }
+    ],
+    urduNote: "This style has not been assigned in Work Distribution yet. Please distribute it first, or click Confirm to proceed with receiving anyway.",
+    confirmText: "✓ Yes, Receive Anyway",
+    cancelText: "✕ Cancel Entry"
+  });
+}
+
+async function confirmUnreceivedDispatchWarning(styleCode, category, disQty, alreadyDis) {
+  return await showWarningConfirmModal({
+    title: "Receiving Warning (Style Not Received Yet)",
+    subtitle: `Style: ${styleCode} [${category}]`,
+    message: `Style <strong>${escapeHtml(styleCode)} [${escapeHtml(category)}]</strong> has not been received in the <strong>Receiving Log</strong> yet (Received Qty: <strong>0 pcs</strong>).<br><br>Do you still want to record a <strong>Dispatch Entry (${Number(disQty || 0).toLocaleString()} pcs)</strong> without receiving?`,
+    details: [
+      { label: "Style & Category", value: `${styleCode} [${category}]` },
+      { label: "Total Received", value: "0 pcs (Not Received)", color: "#f43f5e" },
+      { label: "Already Dispatched", value: `${Number(alreadyDis || 0).toLocaleString()} pcs` },
+      { label: "Attempted Dispatch", value: `${Number(disQty || 0).toLocaleString()} pcs`, color: "#f59e0b" }
+    ],
+    urduNote: "This style has not been received into Hand Embroidery yet. Are you sure you want to confirm and save this dispatch entry anyway?",
+    confirmText: "✓ Yes, Dispatch Anyway",
+    cancelText: "✕ Cancel Entry"
+  });
 }
 
 async function saveMasterEntryFromForm() {
@@ -5618,15 +5705,51 @@ async function saveMasterEntryFromForm() {
   }
 
   try {
+    const existingForLock = window.db.findMasterByStyleAndCategory(styleCode, category);
+    const effectiveContractor = (window._masterEntrySourceTab !== "master" && existingForLock && existingForLock.contractor_name && existingForLock.contractor_name !== "Unassigned" && existingForLock.contractor_name !== "-")
+      ? toProperCase(existingForLock.contractor_name)
+      : contractor;
+
     if (currentMode === "receiving") {
       const recQty = parseInt(document.getElementById("entry-received-qty")?.value, 10) || 0;
       const dateRec = formatStorageDate(document.getElementById("entry-date-receive")?.value);
       const challanRec = (document.getElementById("entry-challan-rec")?.value || "").trim();
 
+      // If editing an existing Master Inventory entry and no new receiving qty entered:
+      // allow saving Contractor Name / Cut Qty / Target Date / Remarks directly without requiring recQty > 0!
+      if (idVal && recQty <= 0) {
+        if (window._masterEntrySourceTab !== "master" && effectiveContractor !== contractor) {
+          showFormError("🔒 Error: Contractor Name can only be changed from Master Inventory or Work Distribution!");
+          return;
+        }
+        await window.db.updateMasterMetadataAndContractor(parseInt(idVal, 10), {
+          style_code: styleCode,
+          category: category,
+          contractor_name: effectiveContractor,
+          cut_qty: cutQty,
+          target_date: targetDate,
+          remarks: remarks
+        });
+        renderAll();
+        closeModal("modal-master-entry");
+        showToast(`✓ Style ${styleCode} [${category}] updated! Contractor (${effectiveContractor}) synced across all operational tables (excluding Payment Sheet & Wages).`, "success");
+        return;
+      }
+
       if (recQty <= 0) {
         showFormError("✕ Error: Please enter Received Quantity (greater than 0) for this receiving challan!");
         document.getElementById("entry-received-qty")?.focus();
         return;
+      }
+
+      // Warn & confirm if style has NOT been distributed in Work Distribution yet
+      if (!isStyleDistributedToContractor(styleCode, category)) {
+        const allowReceive = await confirmUndistributedReceivingWarning(styleCode, category, recQty, effectiveContractor);
+        if (!allowReceive) {
+          showFormError(`⚠️ Receiving entry cancelled. Style <strong>${escapeHtml(styleCode)} [${escapeHtml(category)}]</strong> is not distributed in Work Distribution yet.`);
+          document.getElementById("entry-style-code")?.focus();
+          return;
+        }
       }
 
       // Check excess receiving over cut order
@@ -5663,7 +5786,7 @@ async function saveMasterEntryFromForm() {
       const res = await window.db.addReceivingLog({
         style_code: styleCode,
         category: category,
-        contractor_name: contractor,
+        contractor_name: effectiveContractor,
         cut_qty: cutQty,
         received_qty: recQty,
         date_receive: dateRec,
@@ -5673,6 +5796,10 @@ async function saveMasterEntryFromForm() {
         remarks: remarks
       });
 
+      if (idVal && window._masterEntrySourceTab === "master" && effectiveContractor) {
+        await window.db.propagateContractorAcrossOperationalTables(styleCode, effectiveContractor, category);
+      }
+
       const syncText = res.neonSynced ? " <span class='badge-tag inline'>⚡ Instant Saved (Cloud Syncing)</span>" : "";
       showFormSuccess(`✓ Receiving Challan #${challanRec || 'Logged'} (${recQty.toLocaleString()} pcs) saved for <strong>${escapeHtml(styleCode)} [${category}]</strong>! Total received to date: ${res.masterRecord.received_qty.toLocaleString()} pcs.${syncText}`);
 
@@ -5680,6 +5807,25 @@ async function saveMasterEntryFromForm() {
       const disQty = parseInt(document.getElementById("entry-dispatch-qty")?.value, 10) || 0;
       const dateDis = formatStorageDate(document.getElementById("entry-date-dispatch")?.value);
       const challanDis = (document.getElementById("entry-challan-dis")?.value || "").trim();
+
+      if (idVal && disQty <= 0) {
+        if (window._masterEntrySourceTab !== "master" && effectiveContractor !== contractor) {
+          showFormError("🔒 Error: Contractor Name can only be changed from Master Inventory or Work Distribution!");
+          return;
+        }
+        await window.db.updateMasterMetadataAndContractor(parseInt(idVal, 10), {
+          style_code: styleCode,
+          category: category,
+          contractor_name: effectiveContractor,
+          cut_qty: cutQty,
+          target_date: targetDate,
+          remarks: remarks
+        });
+        renderAll();
+        closeModal("modal-master-entry");
+        showToast(`✓ Style ${styleCode} [${category}] updated! Contractor (${effectiveContractor}) synced across all operational tables (excluding Payment Sheet & Wages).`, "success");
+        return;
+      }
 
       if (disQty <= 0) {
         showFormError("✕ Error: Please enter Dispatch Quantity (greater than 0) for this dispatch challan!");
@@ -5693,7 +5839,14 @@ async function saveMasterEntryFromForm() {
       const alreadyDis = existing ? existing.dispatch_from_hemb : 0;
       const availableHemb = totalRec - alreadyDis;
 
-      if (disQty > availableHemb) {
+      if (totalRec <= 0) {
+        const allowDispatch = await confirmUnreceivedDispatchWarning(styleCode, category, disQty, alreadyDis);
+        if (!allowDispatch) {
+          showFormError(`⚠️ Dispatch entry cancelled. Style <strong>${escapeHtml(styleCode)} [${escapeHtml(category)}]</strong> has not been received yet (Received: 0 pcs).`);
+          document.getElementById("entry-dispatch-qty")?.focus();
+          return;
+        }
+      } else if (disQty > availableHemb) {
         const excess = disQty - availableHemb;
         const confirmed = await showWarningConfirmModal({
           title: "⚠️ Over-Dispatch Warning",
@@ -5722,7 +5875,7 @@ async function saveMasterEntryFromForm() {
       const res = await window.db.addDispatchLog({
         style_code: styleCode,
         category: category,
-        contractor_name: contractor,
+        contractor_name: effectiveContractor,
         dispatch_qty: disQty,
         date_dispatch: dateDis,
         challan_dis: challanDis,
@@ -5730,6 +5883,10 @@ async function saveMasterEntryFromForm() {
         target_date: targetDate,
         remarks: remarks
       });
+
+      if (idVal && window._masterEntrySourceTab === "master" && effectiveContractor) {
+        await window.db.propagateContractorAcrossOperationalTables(styleCode, effectiveContractor, category);
+      }
 
       const syncText = res.neonSynced ? " <span class='badge-tag inline'>⚡ Instant Saved (Cloud Syncing)</span>" : "";
       showFormSuccess(`✓ Dispatch Challan #${challanDis || 'Logged'} (${disQty.toLocaleString()} pcs) saved for <strong>${escapeHtml(styleCode)} [${category}]</strong>! Remaining H-Emb WIP: ${res.masterRecord.balance_from_hemb.toLocaleString()} pcs.${syncText}`);
@@ -5848,14 +6005,14 @@ async function saveMasterEntryFromForm() {
   }, 30);
 }
 
-function editMasterEntry(id) {
+function editMasterEntry(id, sourceContext = "master") {
   if (!window.db.canUserPerformAction("can_edit")) {
     showToast("Permission Denied: You do not have permission to edit records.", "error");
     return;
   }
   const item = window.db.getMasterInventory().find(i => i.id === id);
   if (item) {
-    openMasterEntryModal(item, "receiving");
+    openMasterEntryModal(item, "receiving", sourceContext);
   }
 }
 window.editMasterEntry = editMasterEntry;
@@ -6030,11 +6187,6 @@ async function saveEditLogFromForm() {
   };
 
   if (!styleCode) return showAlert("✕ Error: Style Code is required!");
-  if (!contractor) return showAlert("✕ Error: Contractor Name is required!");
-  if (!window.db.isValidContractorName(contractor)) {
-    const regList = window.db.getRegisteredContractorNames().join(", ");
-    return showAlert(`✕ Error: Contractor "<strong>${escapeHtml(contractor)}</strong>" is not registered! Only saved contractors are accepted: (${regList})`);
-  }
   if (!challan) return showAlert("✕ Error: Challan Number is required!");
   if (!dateStr) return showAlert("✕ Error: Date is required!");
   if (qty <= 0) return showAlert("✕ Error: Quantity must be greater than 0!");
@@ -6047,6 +6199,16 @@ async function saveEditLogFromForm() {
 
   try {
     if (type === "receiving") {
+      // Warn & confirm if edited style is not distributed in Work Distribution yet
+      if (!isStyleDistributedToContractor(styleCode, category)) {
+        const allowReceive = await confirmUndistributedReceivingWarning(styleCode, category, qty, contractor);
+        if (!allowReceive) {
+          if (saveBtn) saveBtn.disabled = false;
+          saveBtn.textContent = "✓ Update Challan & Recalculate";
+          return;
+        }
+      }
+
       // Check excess receiving over cut order if cut is specified
       const existing = window.db.findMasterByStyleAndCategory(styleCode, category);
       const effectiveCut = cutQty || (existing ? existing.cut_qty : 0);
@@ -6082,21 +6244,17 @@ async function saveEditLogFromForm() {
         }
       }
 
-      const updRes = await window.db.updateReceivingLog(id, {
+      await window.db.updateReceivingLog(id, {
         challan_rec: challan,
         date_receive: dateStr,
         style_code: styleCode,
         category: category,
-        contractor_name: contractor,
         cut_qty: cutQty,
         received_qty: qty,
         remarks: remarks
       });
 
-      const disMsg = (updRes && updRes.dispatchUpdated > 0)
-        ? ` (Dispatch Log ke ${updRes.dispatchUpdated} challan bhi update ho gaye!)`
-        : "";
-      showToast(`✓ Inward Challan #${challan} updated successfully!${disMsg}`);
+      showToast(`✓ Inward Challan #${challan} updated successfully!`);
 
     } else {
       // Dispatch Over-Check
@@ -6108,7 +6266,14 @@ async function saveEditLogFromForm() {
       }
       const availableHemb = totalRec - otherDis;
 
-      if (qty > availableHemb) {
+      if (totalRec <= 0) {
+        const allowDispatch = await confirmUnreceivedDispatchWarning(styleCode, category, qty, otherDis);
+        if (!allowDispatch) {
+          if (saveBtn) saveBtn.disabled = false;
+          saveBtn.textContent = "✓ Update Challan & Recalculate";
+          return;
+        }
+      } else if (qty > availableHemb) {
         const excess = qty - availableHemb;
         const confirmed = await showWarningConfirmModal({
           title: "⚠️ Over-Dispatch Warning",
@@ -6139,7 +6304,6 @@ async function saveEditLogFromForm() {
         date_dispatch: dateStr,
         style_code: styleCode,
         category: category,
-        contractor_name: contractor,
         dispatch_qty: qty,
         remarks: remarks
       });
@@ -6163,6 +6327,9 @@ async function saveEditLogFromForm() {
 function openModal(id) {
   const modal = document.getElementById(id);
   if (modal) {
+    if (id === "modal-confirm-dialog") {
+      modal.style.zIndex = "9999";
+    }
     modal.classList.add("open");
     document.body.classList.add("modal-open");
     document.body.style.overflow = "hidden";
@@ -10998,13 +11165,13 @@ async function saveDistributionEntryAction(e) {
   try {
     if (isEdit) {
       await window.db.updateWorkDistributionEntry(parseInt(idVal, 10), payload);
-      showToast(`✓ Distribution entry for ${style_code} (${contractor_name}) updated and propagated across sheets!`);
+      showToast(`✓ ${style_code} (${contractor_name}) updated and synced across all operational tables (excluding Payment Sheet & Wages)!`);
       closeModal("modal-distribution-entry");
       populateDistributionPeriods();
-      renderWorkDistribution();
+      renderAll();
     } else {
       await window.db.addWorkDistributionEntry(payload);
-      showToast(`✓ Style ${style_code} (${contractor_name}) save ho gaya! Agli entry ke liye Style Code par cursor ready hai.`);
+      showToast(`✓ Style ${style_code} (${contractor_name}) saved and synced across operational tables (excluding Payment Sheet & Wages)! Ready for next entry.`);
 
       // Ensure active period in dropdown matches the entered period if not in 'all' view
       const curActive = getActiveDistributionPeriod();
@@ -11014,9 +11181,9 @@ async function saveDistributionEntryAction(e) {
         localStorage.setItem("craftflow_active_dist_period", period);
       }
 
-      // Render updated list in background — force work distribution table to re-render immediately
+      // Render updated lists immediately across all views
       populateDistributionPeriods();
-      renderWorkDistribution();
+      renderAll();
 
       // Form close nahi hoga, continuous entry ke liye fields reset aur focus Style Code par
       // Sirf selected time period aur next serial number show hoga, baaqi pura form empty
