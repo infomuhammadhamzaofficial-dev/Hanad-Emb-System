@@ -10125,3 +10125,48 @@ html[data-theme="light"] #table-rate-approval tbody tr.cf-row-selected td:not([c
   color: #92400e;
   background: rgba(245, 158, 11, 0.16) !important;
 }
+
+/* ==================================================================== */
+/* GLOBAL APP FOOTER (ALL TABS)                                         */
+/* ==================================================================== */
+.app-footer {
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.28rem;
+  color: var(--text-muted);
+}
+
+.app-footer-brand {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.app-footer-credit {
+  font-size: 0.96rem;
+  font-weight: 600;
+}
+
+.app-footer-credit strong {
+  color: var(--primary);
+  font-size: 1.04rem;
+  font-weight: 800;
+}
+
+@media print {
+  .app-footer {
+    display: none !important;
+  }
+}
+
+body.is-printing-parcha .app-footer {
+  display: none !important;
+}

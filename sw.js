@@ -1,8 +1,8 @@
 // ====================================================================
-// CraftFlow - Service Worker for PWA (Offline-First & Resilient)
+// Hamza Flow - Service Worker for PWA (Offline-First & Resilient)
 // ====================================================================
 
-const CACHE_NAME = 'craftflow-cache-v78';
+const CACHE_NAME = 'craftflow-cache-v80';
 const STATIC_ASSETS = [
   './',
   './index.html',

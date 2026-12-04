@@ -1,5 +1,5 @@
 // ====================================================================
-// CraftFlow - Hand Embroidery Production & Inventory SaaS
+// Hamza Flow - Hand Embroidery Production & Inventory SaaS
 // Main Application Controller & View Renderer
 // Multi-Line Inward/Outward Challans & Strict (Style + Category) Mapping
 // ====================================================================
@@ -6996,7 +6996,7 @@ function initAuthSystem() {
   // Handle Logout
   if (logoutBtn) {
     logoutBtn.addEventListener("click", () => {
-      if (confirm("Are you sure you want to sign out of CraftFlow?")) {
+      if (confirm("Are you sure you want to sign out of Hamza Flow?")) {
         stopInactivityTimer();
         sessionStorage.removeItem("craftflow_session_active");
         sessionStorage.removeItem("craftflow_current_tab");
@@ -13013,7 +13013,7 @@ function sendOverdueWhatsAppReminder(styleCode, category, contractor, balance, t
   }
 
   let delayNotice = daysLate > 0 ? `jo ${daysLate} din pehle guzar chuki hai` : `aaj hai`;
-  const message = `*URGENT: CRAFTFLOW HAND EMBROIDERY FLOOR REMINDER*\n` +
+  const message = `*URGENT: HAMZA FLOW HAND EMBROIDERY FLOOR REMINDER*\n` +
     `---------------------------------------\n` +
     `Salam *${contractor}* bhai,\n\n` +
     `Aap k paas Style *${styleCode}* (*${category}*) k *${Number(balance).toLocaleString()} pieces* pending hain.\n` +
@@ -13382,7 +13382,7 @@ function sendContractorParchaWhatsApp() {
     itemsSummary += `• ${i.style_code} (${i.category}): ${i.pieces.toLocaleString()} pcs @ Rs. ${i.rate} = Rs. ${i.total_amount.toLocaleString()}\n`;
   });
 
-  const msg = `*CRAFTFLOW - CONTRACTOR PAYMENT PARCHA*\n` +
+  const msg = `*HAMZA FLOW - CONTRACTOR PAYMENT PARCHA*\n` +
     `*Parcha No:* ${d.parcha_no}\n` +
     `*Date:* ${d.slip_date}\n` +
     `*Contractor:* ${d.contractor_name}\n` +
@@ -14337,7 +14337,7 @@ function initWhatsAppTableController() {
         fb.style.display = "block";
         setTimeout(() => { fb.style.display = "none"; }, 3500);
       }
-      showToast("Column preferences saved! CraftFlow will remember your columns.", "success");
+      showToast("Column preferences saved! Hamza Flow will remember your columns.", "success");
     }
   });
 
@@ -14575,7 +14575,7 @@ function renderWhatsAppTableImage() {
   ctx.fillStyle = "#94a3b8";
   ctx.font = "bold 10px Inter, -apple-system, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("CRAFTFLOW  •  HAND EMBROIDERY PRODUCTION SUITE", PADDING_X, 22);
+  ctx.fillText("HAMZA FLOW  •  HAND EMBROIDERY PRODUCTION SUITE", PADDING_X, 22);
 
   // Sheet Title
   ctx.fillStyle = "#ffffff";
@@ -14790,7 +14790,7 @@ function renderWhatsAppTableImage() {
   ctx.fillStyle = "#94a3b8";
   ctx.font = "500 9.5px Inter, -apple-system, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("Generated via CraftFlow Apparel Production Suite  •  Confidential Hand Embroidery Record", PADDING_X, curY + 12);
+  ctx.fillText("Generated via Hamza Flow Apparel Production Suite  •  Confidential Hand Embroidery Record", PADDING_X, curY + 12);
 
   ctx.restore();
 
@@ -14905,7 +14905,7 @@ function downloadWhatsAppTableImage() {
   const sheet = currentWhatsAppSheet || "table";
   const cont = (currentWhatsAppContractor || "all").replace(/[^a-zA-Z0-9_-]/g, "_");
   const d = new Date().toISOString().slice(0, 10);
-  const filename = `CraftFlow_${sheet}_${cont}_${d}.png`;
+  const filename = `HamzaFlow_${sheet}_${cont}_${d}.png`;
 
   try {
     const dataUrl = canvas.toDataURL("image/png");
