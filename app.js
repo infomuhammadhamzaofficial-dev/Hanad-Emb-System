@@ -15179,6 +15179,13 @@ function initContractorWagesView() {
   });
 
   attachUppercaseInputHandler("wages-entry-style");
+
+  const autoFillCutting = (allowCatAutoSelect = true) => {
+    autoFillWagesEntryCuttingFromMaster(allowCatAutoSelect);
+  };
+  document.getElementById("wages-entry-style")?.addEventListener("input", () => autoFillCutting(true));
+  document.getElementById("wages-entry-style")?.addEventListener("change", () => autoFillCutting(true));
+  document.getElementById("wages-entry-category")?.addEventListener("change", () => autoFillCutting(false));
 }
 
 function renderContractorWagesView() {
@@ -16197,6 +16204,57 @@ function populateWagesContractorSelect(selectEl, selectedName = "") {
     options.push(`<option value="${escapeHtml(selectedName)}" selected>${escapeHtml(selectedName)}</option>`);
   }
   selectEl.innerHTML = options.join("");
+}
+
+function autoFillWagesEntryCuttingFromMaster(allowCategoryAutoSelect = true) {
+  if (!window.db) return;
+  const styleEl = document.getElementById("wages-entry-style");
+  const catEl = document.getElementById("wages-entry-category");
+  const cutEl = document.getElementById("wages-entry-cutting");
+  if (!styleEl || !cutEl) return;
+
+  const code = (styleEl.value || "").trim().toUpperCase();
+  if (!code) {
+    if (!document.getElementById("wages-entry-id")?.value) {
+      cutEl.value = 0;
+      updateWagesEntryModalPreview();
+    }
+    return;
+  }
+
+  const curCat = (catEl?.value || "SHIRT").trim().toUpperCase();
+  const masterList = window.db.getMasterInventory() || [];
+
+  let match = masterList.find(m =>
+    (m.style_code || "").trim().toUpperCase() === code &&
+    (m.category || "SHIRT").trim().toUpperCase() === curCat
+  );
+
+  if (!match && allowCategoryAutoSelect) {
+    match = masterList.find(m => (m.style_code || "").trim().toUpperCase() === code);
+    if (match && match.category && catEl) {
+      const mCatUpper = match.category.trim().toUpperCase();
+      const hasOption = Array.from(catEl.options).some(o => o.value.toUpperCase() === mCatUpper);
+      if (hasOption) catEl.value = mCatUpper;
+    }
+  }
+
+  if (match && match.cut_qty != null) {
+    cutEl.value = parseInt(match.cut_qty, 10) || 0;
+  } else {
+    const payList = window.db.getPaymentSheets ? (window.db.getPaymentSheets() || []) : [];
+    const payMatch = payList.find(p =>
+      (p.style_code || "").trim().toUpperCase() === code &&
+      (p.category || p.working || "SHIRT").trim().toUpperCase() === (catEl?.value || "SHIRT").trim().toUpperCase()
+    ) || payList.find(p => (p.style_code || "").trim().toUpperCase() === code);
+    if (payMatch) {
+      cutEl.value = parseInt(payMatch.cut_qty != null ? payMatch.cut_qty : payMatch.total_pcs, 10) || 0;
+    } else if (!document.getElementById("wages-entry-id")?.value) {
+      cutEl.value = 0;
+    }
+  }
+
+  updateWagesEntryModalPreview();
 }
 
 function openWagesEntryModal(editId = null) {
