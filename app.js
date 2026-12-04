@@ -16224,8 +16224,22 @@ function openWagesEntryModal(editId = null) {
   document.getElementById("wages-entry-deduction").value = existing ? existing.deduction_pcs : 0;
   document.getElementById("wages-entry-remarks").value = existing ? existing.remarks : "";
 
+  const statusEl = document.getElementById("wages-entry-inline-status");
+  if (statusEl) {
+    statusEl.style.display = "none";
+    statusEl.innerHTML = "";
+  }
+
   updateWagesEntryModalPreview();
   openModal("modal-wages-entry");
+
+  setTimeout(() => {
+    const styleEl = document.getElementById("wages-entry-style");
+    if (styleEl) {
+      styleEl.focus();
+      if (typeof styleEl.select === "function") styleEl.select();
+    }
+  }, 60);
 }
 window.openWagesEntryModal = openWagesEntryModal;
 
@@ -16269,11 +16283,50 @@ async function saveWagesEntryFromModal() {
     return;
   }
 
+  const isEdit = !!(entry.id && String(entry.id).trim() !== "");
   await window.db.upsertContractorPaySplit(entry);
-  closeModal("modal-wages-entry");
   populateContractorWagesPeriods();
   renderContractorWagesView();
-  showToast("✓ Contractor wages row save ho gayi!", "success");
+
+  if (isEdit) {
+    closeModal("modal-wages-entry");
+    showToast(`✓ ${entry.style_code.toUpperCase()} row updated successfully!`, "success");
+    return;
+  }
+
+  // Keep modal open for continuous entries: reset style/qty/rate/remarks, preserve period & contractor
+  document.getElementById("wages-entry-id").value = "";
+  const styleEl = document.getElementById("wages-entry-style");
+  if (styleEl) styleEl.value = "";
+  const cutEl = document.getElementById("wages-entry-cutting");
+  if (cutEl) cutEl.value = 0;
+  const pcsEl = document.getElementById("wages-entry-pcs");
+  if (pcsEl) pcsEl.value = 0;
+  const cRateEl = document.getElementById("wages-entry-cont-rate");
+  if (cRateEl) cRateEl.value = 0;
+  const kRateEl = document.getElementById("wages-entry-kar-rate");
+  if (kRateEl) kRateEl.value = 0;
+  const otherEl = document.getElementById("wages-entry-other-rec");
+  if (otherEl) otherEl.value = 0;
+  const dedEl = document.getElementById("wages-entry-deduction");
+  if (dedEl) dedEl.value = 0;
+  const remEl = document.getElementById("wages-entry-remarks");
+  if (remEl) remEl.value = "";
+
+  updateWagesEntryModalPreview();
+
+  const statusEl = document.getElementById("wages-entry-inline-status");
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.innerHTML = `✓ <strong>${escapeHtml(entry.style_code.toUpperCase())}</strong> (${Number(entry.pcs_qty || 0).toLocaleString()} pcs) saved! Ready for next entry.`;
+  }
+
+  showToast(`✓ ${entry.style_code.toUpperCase()} saved! Ready for next entry.`, "success");
+
+  if (styleEl) {
+    styleEl.focus();
+    if (typeof styleEl.select === "function") styleEl.select();
+  }
 }
 
 function openWagesAdvanceModal() {

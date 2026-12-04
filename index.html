@@ -33,7 +33,7 @@
   <title>CraftFlow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=76">
+  <link rel="stylesheet" href="style.css?v=77">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -5845,7 +5845,7 @@
             Contractor sheet mein style row add ya update karein
           </p>
         </div>
-        <button type="button" class="btn btn-secondary btn-icon" onclick="closeModal('modal-wages-entry')">✕</button>
+        <button type="button" class="btn btn-secondary btn-icon" tabindex="-1" onclick="closeModal('modal-wages-entry')">✕</button>
       </div>
 
       <form id="form-wages-entry">
@@ -5919,11 +5919,14 @@
             style="margin-top: 0.85rem; padding: 0.7rem 0.9rem; border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.28); font-size: 0.8rem; font-weight: 700;">
             Cariger Amt: Rs. 0 • Total Comm: Rs. 0 • 60%: Rs. 0 • 40%: Rs. 0 • Balance Pcs: 0
           </div>
+          <div id="wages-entry-inline-status"
+            style="display: none; margin-top: 0.6rem; padding: 0.5rem 0.8rem; border-radius: var(--radius-sm); background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: #059669; font-size: 0.78rem; font-weight: 700;">
+          </div>
         </div>
 
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-wages-entry')">Cancel</button>
-          <button type="submit" class="btn btn-primary" style="font-weight: 800;">✓ Save Entry</button>
+        <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.65rem;">
+          <button type="submit" id="btn-wages-entry-save" class="btn btn-primary" style="font-weight: 800; order: 2;">✓ Save Entry</button>
+          <button type="button" id="btn-wages-entry-cancel" class="btn btn-secondary" style="order: 1;" onclick="closeModal('modal-wages-entry')">Close</button>
         </div>
       </form>
     </div>
@@ -6021,13 +6024,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=76"></script>
-  <script src="db.js?v=76"></script>
-  <script src="app.js?v=76"></script>
+  <script src="data.js?v=77"></script>
+  <script src="db.js?v=77"></script>
+  <script src="app.js?v=77"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=76').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=77').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

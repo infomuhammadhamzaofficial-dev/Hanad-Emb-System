@@ -2,7 +2,7 @@
 // CraftFlow - Service Worker for PWA (Offline-First & Resilient)
 // ====================================================================
 
-const CACHE_NAME = 'craftflow-cache-v76';
+const CACHE_NAME = 'craftflow-cache-v77';
 const STATIC_ASSETS = [
   './',
   './index.html',
