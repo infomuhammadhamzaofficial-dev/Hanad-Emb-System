@@ -4429,16 +4429,41 @@ class DatabaseService {
     this.triggerAutoSyncIfEnabled();
   }
 
+  isRateApprovalPeriodLocked(periodName) {
+    const clean = String(periodName || "").trim().toLowerCase();
+    if (!clean || clean === "all") return false;
+    const periods = this.getRateApprovalPeriods();
+    const match = periods.find(p => (p.period_name || "").trim().toLowerCase() === clean);
+    if (!match) return false;
+    const st = String(match.status || "Active").trim().toLowerCase();
+    return st === "locked" || st === "closed";
+  }
+
   async addRateApprovalPeriod(periodData) {
     this._bumpMutationVersion();
     const list = this.getRateApprovalPeriods();
     const periodName = (periodData.period_name || "").trim();
     if (!periodName) throw new Error("Period name is required");
 
-    const existingIndex = list.findIndex(p => p.period_name.toLowerCase() === periodName.toLowerCase());
+    let existingIndex = -1;
+    if (periodData.id) {
+      existingIndex = list.findIndex(p => String(p.id) === String(periodData.id));
+    }
+    if (existingIndex === -1) {
+      existingIndex = list.findIndex(p => (p.period_name || "").trim().toLowerCase() === periodName.toLowerCase());
+    }
+
     let savedPeriod;
+    let oldName = "";
     if (existingIndex >= 0) {
-      list[existingIndex] = { ...list[existingIndex], ...periodData, period_name: periodName };
+      oldName = (list[existingIndex].period_name || "").trim();
+      list[existingIndex] = {
+        ...list[existingIndex],
+        ...periodData,
+        id: list[existingIndex].id || periodData.id || `period_${Date.now()}`,
+        period_name: periodName,
+        updated_at: new Date().toISOString()
+      };
       savedPeriod = list[existingIndex];
     } else {
       savedPeriod = {
@@ -4452,6 +4477,29 @@ class DatabaseService {
         created_at: new Date().toISOString()
       };
       list.unshift(savedPeriod);
+    }
+
+    // If renamed, migrate all existing payment_sheet entries from oldName -> periodName
+    if (oldName && oldName.toLowerCase() !== periodName.toLowerCase()) {
+      const payList = this.getPaymentSheets();
+      let payModified = false;
+      payList.forEach(item => {
+        if ((item.period || "").trim().toLowerCase() === oldName.toLowerCase()) {
+          item.period = periodName;
+          item.updated_at = new Date().toISOString();
+          payModified = true;
+        }
+      });
+      if (payModified) {
+        this.savePaymentSheets(payList);
+      }
+      const cfg = this.getConfig();
+      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
+        await this.executeNeonQuery(
+          `UPDATE payment_sheet SET period = $1, updated_at = CURRENT_TIMESTAMP WHERE TRIM(LOWER(period)) = TRIM(LOWER($2));`,
+          [periodName, oldName]
+        ).catch(err => console.warn("Neon payment_sheet rename migration error:", err));
+      }
     }
 
     this.saveRateApprovalPeriods(list);
@@ -5103,19 +5151,41 @@ class DatabaseService {
     this.triggerAutoSyncIfEnabled();
   }
 
+  isDistributionPeriodLocked(periodName) {
+    const clean = String(periodName || "").trim().toLowerCase();
+    if (!clean || clean === "all") return false;
+    const periods = this.getDistributionPeriods();
+    const match = periods.find(p => (p.period_name || "").trim().toLowerCase() === clean);
+    if (!match) return false;
+    const st = String(match.status || "Active").trim().toLowerCase();
+    return st === "locked" || st === "closed";
+  }
+
   async saveDistributionPeriod(periodData) {
     this._bumpMutationVersion();
     const list = this.getDistributionPeriods();
     const periodName = (periodData.period_name || "").trim();
     if (!periodName) throw new Error("Period name is required");
 
-    const existingIndex = list.findIndex(p => p.period_name.toLowerCase() === periodName.toLowerCase());
+    let existingIndex = -1;
+    if (periodData.id) {
+      existingIndex = list.findIndex(p => String(p.id) === String(periodData.id));
+    }
+    if (existingIndex === -1) {
+      existingIndex = list.findIndex(p => (p.period_name || "").trim().toLowerCase() === periodName.toLowerCase());
+    }
+
     let savedPeriod;
+    let oldName = "";
     if (existingIndex >= 0) {
-      list[existingIndex] = { ...list[existingIndex], ...periodData, period_name: periodName };
-      if (!list[existingIndex].id) {
-        list[existingIndex].id = `dist_period_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-      }
+      oldName = (list[existingIndex].period_name || "").trim();
+      list[existingIndex] = {
+        ...list[existingIndex],
+        ...periodData,
+        id: list[existingIndex].id || periodData.id || `dist_period_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+        period_name: periodName,
+        updated_at: new Date().toISOString()
+      };
       savedPeriod = list[existingIndex];
     } else {
       savedPeriod = {
@@ -5130,6 +5200,33 @@ class DatabaseService {
       };
       list.push(savedPeriod);
     }
+
+    // If renamed, migrate all existing work_distribution entries from oldName -> periodName
+    if (oldName && oldName.toLowerCase() !== periodName.toLowerCase()) {
+      const distEntries = this.getWorkDistribution();
+      let distModified = false;
+      const oldLow = oldName.toLowerCase();
+      distEntries.forEach(entry => {
+        const ep = (entry.period || "").trim().toLowerCase();
+        const ed = (entry.dist_date || entry.date || "").trim().toLowerCase();
+        if (ep === oldLow || (!ep && ed === oldLow)) {
+          entry.period = periodName;
+          entry.updated_at = new Date().toISOString();
+          distModified = true;
+        }
+      });
+      if (distModified) {
+        this.saveWorkDistribution(distEntries);
+      }
+      const cfg = this.getConfig();
+      if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
+        await this.executeNeonQuery(
+          `UPDATE work_distribution SET period = $1 WHERE TRIM(LOWER(period)) = TRIM(LOWER($2));`,
+          [periodName, oldName]
+        ).catch(err => console.warn("Neon work_distribution rename migration error:", err));
+      }
+    }
+
     this.untrackDeletedRecord("distribution_period", savedPeriod.id);
 
     // Remove from Trash if it was previously soft-deleted

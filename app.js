@@ -5492,18 +5492,17 @@ function showWarningConfirmModal({
 
 function syncEntryContractorLockState(shouldLock) {
   const contEl = document.getElementById("entry-contractor");
-  const hintEl = document.getElementById("entry-contractor-lock-hint");
   if (!contEl) return;
   if (shouldLock) {
     contEl.readOnly = true;
     contEl.style.opacity = "0.78";
     contEl.style.cursor = "not-allowed";
-    if (hintEl) hintEl.style.display = "block";
+    contEl.title = "Contractor Name can only be changed from Master Inventory or Work Distribution";
   } else {
     contEl.readOnly = false;
     contEl.style.opacity = "";
     contEl.style.cursor = "";
-    if (hintEl) hintEl.style.display = "none";
+    contEl.title = "";
   }
 }
 
@@ -7670,9 +7669,13 @@ function populateRateApprovalPeriods() {
 
   if (periodSelect) {
     const curVal = periodSelect.value;
-    periodSelect.innerHTML = periods.map(p =>
-      `<option value="${escapeHtml(p.period_name)}">${escapeHtml(p.period_name)}${p.status === "Active" ? " (Current Active)" : ` (${escapeHtml(p.status)})`}</option>`
-    ).join("") + `<option value="all">All Periods (Combined)</option>`;
+    periodSelect.innerHTML = periods.map(p => {
+      const st = String(p.status || "Active");
+      const isLocked = st.toLowerCase() === "locked" || st.toLowerCase() === "closed";
+      const icon = isLocked ? "🔒 " : "";
+      const suffix = st === "Active" ? " (Current Active)" : ` (${escapeHtml(st)})`;
+      return `<option value="${escapeHtml(p.period_name)}">${icon}${escapeHtml(p.period_name)}${suffix}</option>`;
+    }).join("") + `<option value="all">All Periods (Combined)</option>`;
 
     if (curVal && Array.from(periodSelect.options).some(o => o.value === curVal)) {
       periodSelect.value = curVal;
@@ -7688,24 +7691,94 @@ function populateRateApprovalPeriods() {
   }
 }
 
-function openSheetSetupModal() {
+function resetPaymentSheetSetupToNew() {
   const form = document.getElementById("form-sheet-setup");
   if (form) form.reset();
+  const idEl = document.getElementById("sheet-setup-id");
+  if (idEl) idEl.value = "";
+  const deptEl = document.getElementById("sheet-setup-dept");
+  if (deptEl) deptEl.value = "Hand Embroidery Department";
+  const statusEl = document.getElementById("sheet-setup-status");
+  if (statusEl) statusEl.value = "Active";
+  const banner = document.getElementById("sheet-setup-edit-banner");
+  if (banner) banner.style.display = "none";
+  const saveBtn = document.getElementById("btn-save-sheet-setup");
+  if (saveBtn) saveBtn.textContent = "✓ Save & Open Sheet";
+}
+window.resetPaymentSheetSetupToNew = resetPaymentSheetSetupToNew;
+
+function editPaymentPeriodFromSetup(periodIdOrName) {
+  const allPeriods = window.db.getRateApprovalPeriods();
+  const target = allPeriods.find(p =>
+    String(p.id) === String(periodIdOrName) ||
+    (p.period_name || "").trim().toLowerCase() === String(periodIdOrName).trim().toLowerCase()
+  );
+  if (!target) return;
+
+  if (document.getElementById("sheet-setup-id")) document.getElementById("sheet-setup-id").value = target.id || "";
+  if (document.getElementById("sheet-setup-start-date")) document.getElementById("sheet-setup-start-date").value = target.start_date || "";
+  if (document.getElementById("sheet-setup-end-date")) document.getElementById("sheet-setup-end-date").value = target.end_date || "";
+  if (document.getElementById("sheet-setup-name")) document.getElementById("sheet-setup-name").value = target.period_name || "";
+  if (document.getElementById("sheet-setup-dept")) document.getElementById("sheet-setup-dept").value = target.department || "Hand Embroidery Department";
+  if (document.getElementById("sheet-setup-status")) document.getElementById("sheet-setup-status").value = target.status || "Active";
+  if (document.getElementById("sheet-setup-notes")) document.getElementById("sheet-setup-notes").value = target.notes || "";
+
+  const banner = document.getElementById("sheet-setup-edit-banner");
+  const label = document.getElementById("sheet-setup-edit-label");
+  if (banner) banner.style.display = "flex";
+  if (label) label.textContent = `✏️ Editing Sheet: ${target.period_name}`;
+
+  const saveBtn = document.getElementById("btn-save-sheet-setup");
+  if (saveBtn) saveBtn.textContent = "✓ Update Sheet & Sync";
+  document.getElementById("sheet-setup-name")?.focus();
+}
+window.editPaymentPeriodFromSetup = editPaymentPeriodFromSetup;
+
+async function togglePaymentPeriodLockAction(periodIdOrName) {
+  const allPeriods = window.db.getRateApprovalPeriods();
+  const target = allPeriods.find(p =>
+    String(p.id) === String(periodIdOrName) ||
+    (p.period_name || "").trim().toLowerCase() === String(periodIdOrName).trim().toLowerCase()
+  );
+  if (!target) return;
+
+  const st = String(target.status || "Active").toLowerCase();
+  const nextStatus = (st === "locked" || st === "closed") ? "Active" : "Locked";
+
+  try {
+    await window.db.addRateApprovalPeriod({
+      ...target,
+      id: target.id,
+      period_name: target.period_name,
+      status: nextStatus
+    });
+    if (document.getElementById("sheet-setup-id")?.value === target.id && document.getElementById("sheet-setup-status")) {
+      document.getElementById("sheet-setup-status").value = nextStatus;
+    }
+    populateRateApprovalPeriods();
+    renderSheetSetupExistingList();
+    renderPaymentSheet();
+    showToast(
+      nextStatus === "Locked"
+        ? `🔒 Payment Sheet "${target.period_name}" is now Locked (Read-Only)!`
+        : `🔓 Payment Sheet "${target.period_name}" is now Unlocked (Open for Entries)!`,
+      "info"
+    );
+  } catch (err) {
+    showToast(`Error updating lock status: ${err.message}`, "error");
+  }
+}
+window.togglePaymentPeriodLockAction = togglePaymentPeriodLockAction;
+
+function openSheetSetupModal() {
+  resetPaymentSheetSetupToNew();
 
   const activePeriod = getActiveRateApprovalPeriod();
   const allPeriods = window.db.getRateApprovalPeriods();
   const currentObj = allPeriods.find(p => p.period_name.toLowerCase() === activePeriod.toLowerCase());
 
   if (currentObj) {
-    if (document.getElementById("sheet-setup-start-date")) document.getElementById("sheet-setup-start-date").value = currentObj.start_date || "";
-    if (document.getElementById("sheet-setup-end-date")) document.getElementById("sheet-setup-end-date").value = currentObj.end_date || "";
-    if (document.getElementById("sheet-setup-name")) document.getElementById("sheet-setup-name").value = currentObj.period_name || "";
-    if (document.getElementById("sheet-setup-dept")) document.getElementById("sheet-setup-dept").value = currentObj.department || "Hand Embroidery Department";
-    if (document.getElementById("sheet-setup-status")) document.getElementById("sheet-setup-status").value = currentObj.status || "Active";
-    if (document.getElementById("sheet-setup-notes")) document.getElementById("sheet-setup-notes").value = currentObj.notes || "";
-  } else {
-    if (document.getElementById("sheet-setup-dept")) document.getElementById("sheet-setup-dept").value = "Hand Embroidery Department";
-    if (document.getElementById("sheet-setup-status")) document.getElementById("sheet-setup-status").value = "Active";
+    editPaymentPeriodFromSetup(currentObj.id || currentObj.period_name);
   }
 
   renderSheetSetupExistingList();
@@ -7733,23 +7806,32 @@ function renderSheetSetupExistingList() {
   listBox.innerHTML = periods.map(p => {
     const count = allSheets.filter(s => (s.period || "").trim().toLowerCase() === p.period_name.trim().toLowerCase()).length;
     const isCurrentActive = p.period_name.toLowerCase() === activePeriod.toLowerCase();
+    const st = String(p.status || "Active");
+    const isLocked = st.toLowerCase() === "locked" || st.toLowerCase() === "closed";
 
     return `
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.65rem; border-bottom: 1px solid var(--border-color); font-size: 0.8rem; ${isCurrentActive ? 'background: rgba(16, 185, 129, 0.08); border-left: 3px solid #10b981;' : ''}">
-        <div>
-          <div style="font-weight: 800; font-family: var(--font-mono); color: var(--text-main);">
-            ${escapeHtml(p.period_name)}
-            ${isCurrentActive ? '<span class="badge-tag success" style="font-size: 0.65rem; margin-left: 4px;">Active View</span>' : ''}
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border-color); font-size: 0.8rem; ${isCurrentActive ? 'background: rgba(16, 185, 129, 0.08); border-left: 3px solid #10b981;' : ''}">
+        <div style="min-width: 190px; flex: 1;">
+          <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; font-weight: 800; font-family: var(--font-mono); color: var(--text-main);">
+            <span>${isLocked ? '🔒 ' : ''}${escapeHtml(p.period_name)}</span>
+            ${isCurrentActive ? '<span class="badge-tag success" style="font-size: 0.65rem;">Active View</span>' : ''}
+            ${isLocked ? `<span class="badge-tag rose inline" style="font-size: 0.65rem;">${escapeHtml(st)}</span>` : ''}
           </div>
-          <div style="font-size: 0.725rem; color: var(--text-muted); margin-top: 1px;">
-            ${escapeHtml(p.department || 'Hand Embroidery')} | ${count} styles recorded ${p.status ? `| Status: ${escapeHtml(p.status)}` : ''}
+          <div style="font-size: 0.725rem; color: var(--text-muted); margin-top: 2px;">
+            ${escapeHtml(p.department || 'Hand Embroidery')} • ${count} styles${p.notes ? ` • ${escapeHtml(p.notes)}` : ''}
           </div>
         </div>
-        <div style="display: flex; gap: 0.35rem;">
-          <button type="button" class="btn btn-secondary btn-xs" onclick="selectSheetPeriodFromSetup('${escapeHtml(p.period_name)}')" title="Switch to this sheet">
-            Open Sheet
+        <div style="display: flex; gap: 0.3rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary btn-xs" onclick="editPaymentPeriodFromSetup('${escapeHtml(p.id || p.period_name)}')" title="Edit sheet name, dates, status or notes">
+            ✏️ Edit
           </button>
-          <button type="button" class="btn btn-secondary btn-xs" onclick="deleteSheetPeriodAction('${escapeHtml(p.id)}')" title="Delete this sheet" style="color: var(--accent-rose);">
+          <button type="button" class="btn btn-secondary btn-xs" onclick="togglePaymentPeriodLockAction('${escapeHtml(p.id || p.period_name)}')" title="${isLocked ? 'Unlock sheet' : 'Lock sheet (Read-Only)'}" style="${isLocked ? 'color:#10b981;' : 'color:#f59e0b;'}">
+            ${isLocked ? '🔓 Unlock' : '🔒 Lock'}
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs" onclick="selectSheetPeriodFromSetup('${escapeHtml(p.period_name)}')" title="Switch to this sheet">
+            Open
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs" onclick="deleteSheetPeriodAction('${escapeHtml(p.id || p.period_name)}')" title="Delete this sheet" style="color: var(--accent-rose);">
             🗑️
           </button>
         </div>
@@ -7780,13 +7862,7 @@ async function deleteSheetPeriodAction(periodId) {
         const deletedName = (deletedObj.period_name || "").trim().toLowerCase();
 
         if (currentFormName === deletedName || currentFormName === String(periodId).trim().toLowerCase()) {
-          if (nameInput) nameInput.value = "";
-          const sDate = document.getElementById("sheet-setup-start-date");
-          const eDate = document.getElementById("sheet-setup-end-date");
-          const notes = document.getElementById("sheet-setup-notes");
-          if (sDate) sDate.value = "";
-          if (eDate) eDate.value = "";
-          if (notes) notes.value = "";
+          resetPaymentSheetSetupToNew();
         }
 
         // If the currently active sheet was deleted, switch to the first remaining sheet or "all"
@@ -7814,6 +7890,7 @@ async function deleteSheetPeriodAction(periodId) {
 }
 
 async function saveSheetSetupForm() {
+  const periodId = (document.getElementById("sheet-setup-id")?.value || "").trim();
   const periodName = (document.getElementById("sheet-setup-name")?.value || "").trim();
   const startDate = document.getElementById("sheet-setup-start-date")?.value || "";
   const endDate = document.getElementById("sheet-setup-end-date")?.value || "";
@@ -7828,6 +7905,7 @@ async function saveSheetSetupForm() {
 
   try {
     await window.db.addRateApprovalPeriod({
+      id: periodId || undefined,
       period_name: periodName,
       start_date: startDate,
       end_date: endDate,
@@ -7845,7 +7923,12 @@ async function saveSheetSetupForm() {
 
     closeModal("modal-sheet-setup");
     renderPaymentSheet();
-    showToast(`✓ Sheet "${periodName}" configured and synced to Neon successfully!`, "success");
+    showToast(
+      periodId
+        ? `✓ Sheet "${periodName}" updated and synced to Neon!`
+        : `✓ Sheet "${periodName}" created and synced to Neon!`,
+      "success"
+    );
   } catch (err) {
     showToast(`Error saving sheet period: ${err.message}`, "error");
   }
@@ -7904,6 +7987,7 @@ function initPaymentSheetView() {
   const setupName = document.getElementById("sheet-setup-name");
 
   const autoFormatPeriodDates = () => {
+    if (document.getElementById("sheet-setup-id")?.value && setupName?.value.trim()) return;
     if (setupStartDate && setupEndDate && setupName) {
       const sVal = setupStartDate.value;
       const eVal = setupEndDate.value;
@@ -7962,6 +8046,10 @@ function initPaymentSheetView() {
   // Clear Table / Sheet entries
   document.getElementById("btn-reset-excel-sample")?.addEventListener("click", () => {
     const activePeriod = getActiveRateApprovalPeriod();
+    if (activePeriod && activePeriod !== "all" && window.db.isRateApprovalPeriodLocked(activePeriod)) {
+      showToast(`🔒 Payment Sheet "${activePeriod}" is Locked! Unlock it from Sheet Setup to clear entries.`, "error");
+      return;
+    }
     const promptMsg = (activePeriod && activePeriod !== "all")
       ? `Clear all entries from the current sheet ("${activePeriod}")?`
       : `Clear all entries from all payment sheets?`;
@@ -8962,6 +9050,12 @@ function renderPaymentSheet() {
       : "Hand Embroidery Department";
   }
 
+  const isPeriodLocked = window.db.isRateApprovalPeriodLocked(periodFilter);
+  const payLockBadge = document.getElementById("payment-period-lock-badge");
+  if (payLockBadge) {
+    payLockBadge.style.display = isPeriodLocked ? "inline-flex" : "none";
+  }
+
   // Calculate entries specifically for the active period (or all if "all" is selected)
   const targetPeriodItems = (periodFilter && periodFilter !== "all")
     ? list.filter(item => {
@@ -9182,6 +9276,7 @@ function renderPaymentSheet() {
                 data-pay-row="${idx}"
                 value="${deductionPcs > 0 ? deductionPcs : ''}"
                 placeholder="0"
+                ${isPeriodLocked || window.db.isRateApprovalPeriodLocked(item.period) ? 'disabled' : ''}
                 onchange="window.handlePaymentInlineDeduction(${item.id}, this.value)"
                 onkeydown="if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault(); window._payPendingFocusRow=${idx + 1}; const nx=document.querySelector('.pay-inline-deduction[data-pay-row=\\'${idx + 1}\\']'); if(nx){nx.focus();nx.select();}else{window._payPendingFocusRow=null;this.blur();}} else if(event.key==='ArrowUp'){event.preventDefault(); window._payPendingFocusRow=${idx - 1}; const pv=document.querySelector('.pay-inline-deduction[data-pay-row=\\'${idx - 1}\\']'); if(pv){pv.focus();pv.select();}else{window._payPendingFocusRow=null;}}"
                 style="width: 68px; text-align: center; font-weight: 700; color: #f43f5e; background: rgba(244, 63, 94, 0.08); border: 1px solid rgba(244, 63, 94, 0.35); border-radius: 4px; padding: 2px 4px; font-family: var(--font-mono); font-size: 0.85rem;"
@@ -9601,6 +9696,10 @@ function openPaymentEntryModal(id = null, prefillData = null) {
       showToast("Record not found.", "error");
       return;
     }
+    if (window.db.isRateApprovalPeriodLocked(item.period)) {
+      showToast(`🔒 Payment Sheet "${item.period}" is Locked! Unlock it from Sheet Setup to edit entries.`, "error");
+      return;
+    }
     if (idInp) idInp.value = item.id;
     if (title) title.textContent = `Edit Rate Approval Entry - Style ${item.style_code}`;
 
@@ -9656,6 +9755,11 @@ function openPaymentEntryModal(id = null, prefillData = null) {
 
     handlePaymentStyleAutoFetch();
   } else {
+    const activePeriodCheck = getActiveRateApprovalPeriod();
+    if (activePeriodCheck && activePeriodCheck !== "all" && window.db.isRateApprovalPeriodLocked(activePeriodCheck)) {
+      showToast(`🔒 Payment Sheet "${activePeriodCheck}" is Locked! Unlock it from Sheet Setup to add new entries.`, "error");
+      return;
+    }
     if (idInp) idInp.value = "";
     if (title) title.textContent = "New Rate Approval Entry";
 
@@ -9808,6 +9912,10 @@ async function savePaymentEntryFromForm() {
   const category = (document.getElementById("payment-category")?.value || "SHIRT").trim().toUpperCase();
   const contractor = toProperCase((document.getElementById("payment-contractor")?.value || "").trim());
   const period = (document.getElementById("payment-period-input")?.value || "11-SEP-2026 TO 25-SEP-2026").trim();
+  if (window.db.isRateApprovalPeriodLocked(period)) {
+    showToast(`🔒 Payment Sheet "${period}" is Locked! Unlock it from Sheet Setup first.`, "error");
+    return;
+  }
   const ship = (document.getElementById("payment-ship")?.value || "").trim();
   const srNo = parseInt(document.getElementById("payment-sr")?.value, 10) || 0;
 
@@ -9979,6 +10087,10 @@ async function deletePaymentEntryAction(id) {
   }
   const item = window.db.getPaymentSheetById(id);
   if (!item) return;
+  if (window.db.isRateApprovalPeriodLocked(item.period)) {
+    showToast(`🔒 Payment Sheet "${item.period}" is Locked! Unlock it from Sheet Setup to delete entries.`, "error");
+    return;
+  }
 
   if (confirm(`Move Rate Approval entry for Style "${item.style_code}" to Trash?\nYou can restore it anytime from the Trash tab.`)) {
     try {
@@ -10037,6 +10149,11 @@ window.handlePaymentInlineDeduction = async function (id, value) {
   const deductionVal = Math.max(0, parseInt(value, 10) || 0);
   const item = window.db.getPaymentSheetById(id);
   if (!item) return;
+  if (window.db.isRateApprovalPeriodLocked(item.period)) {
+    showToast(`🔒 Payment Sheet "${item.period}" is Locked! Unlock it from Sheet Setup first.`, "error");
+    renderPaymentSheet();
+    return;
+  }
 
   const rawCut = item.cut_qty != null ? item.cut_qty : (item.total_pcs || 0);
   let prevDeduction = Number(item.deduction_pcs != null ? item.deduction_pcs : item.deducted_pcs) || 0;
@@ -10527,6 +10644,8 @@ function initWorkDistributionView() {
   const nameInp = document.getElementById("dist-setup-name");
 
   function autoGeneratePeriodName() {
+    const editingId = (document.getElementById("dist-setup-id")?.value || "").trim();
+    if (editingId) return; // Never overwrite custom sheet name while editing an existing sheet
     if (startDateInp && startDateInp.value && nameInp) {
       nameInp.value = formatDistDate(startDateInp.value);
     }
@@ -10589,6 +10708,11 @@ function getActiveDistributionPeriod() {
   return "all";
 }
 
+function isDateLikeSheetName(val) {
+  const s = String(val || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) || /^\d{1,2}[-/][A-Za-z]{3}[-/]\d{4}$/.test(s);
+}
+
 function populateDistributionPeriods() {
   const select = document.getElementById("select-distribution-period");
   const dataList = document.getElementById("datalist-distribution-periods");
@@ -10601,18 +10725,33 @@ function populateDistributionPeriods() {
     ? window.db.getDistributionPeriods()
     : [];
 
-  const dateSet = new Set();
+  const periodMap = new Map(); // lowercase key -> { name, status, start_date }
 
   periods.forEach(p => {
     const raw = p.period_name || p.name || "";
     const clean = normalizePeriodDate(raw);
-    if (clean) dateSet.add(clean);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    periodMap.set(key, {
+      name: clean,
+      status: p.status || "Active",
+      start_date: p.start_date || ""
+    });
   });
 
+  // Always prefer explicit sheet `period` over `dist_date` so custom-named sheets do NOT leak dates into the dropdown
   distList.forEach(w => {
-    const raw = w.dist_date || w.date || w.period || "";
+    const raw = w.period || w.dist_date || w.date || "";
     const clean = normalizePeriodDate(raw);
-    if (clean) dateSet.add(clean);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!periodMap.has(key)) {
+      periodMap.set(key, {
+        name: clean,
+        status: "Active",
+        start_date: w.dist_date || ""
+      });
+    }
   });
 
   let rawActive = localStorage.getItem("craftflow_active_dist_period") || "all";
@@ -10625,25 +10764,32 @@ function populateDistributionPeriods() {
 
   let optionsHtml = `<option value="all">⚡ All Distribution Records (Complete Sheet)</option>`;
 
-  const sortedDates = Array.from(dateSet).sort((a, b) => {
-    const da = new Date(toIsoDate(a)).getTime();
-    const db = new Date(toIsoDate(b)).getTime();
-    return (isNaN(db) ? 0 : db) - (isNaN(da) ? 0 : da);
+  const sortedItems = Array.from(periodMap.values()).sort((a, b) => {
+    const aIso = a.start_date && /^\d{4}-\d{2}-\d{2}$/.test(a.start_date) ? a.start_date : (isDateLikeSheetName(a.name) ? toIsoDate(a.name) : "");
+    const bIso = b.start_date && /^\d{4}-\d{2}-\d{2}$/.test(b.start_date) ? b.start_date : (isDateLikeSheetName(b.name) ? toIsoDate(b.name) : "");
+    const da = aIso ? new Date(aIso).getTime() : 0;
+    const db = bIso ? new Date(bIso).getTime() : 0;
+    if (db !== da) return (isNaN(db) ? 0 : db) - (isNaN(da) ? 0 : da);
+    return a.name.localeCompare(b.name);
   });
 
-  sortedDates.forEach(d => {
-    optionsHtml += `<option value="${escapeHtml(d)}">📅 ${escapeHtml(formatDistDate(d))}</option>`;
+  sortedItems.forEach(item => {
+    const isLocked = String(item.status || "").toLowerCase() === "locked" || String(item.status || "").toLowerCase() === "closed";
+    const icon = isLocked ? "🔒 " : (isDateLikeSheetName(item.name) ? "📅 " : "🏷️ ");
+    const displayLabel = isDateLikeSheetName(item.name) ? formatDistDate(item.name) : item.name;
+    const lockSuffix = isLocked ? ` (${item.status})` : "";
+    optionsHtml += `<option value="${escapeHtml(item.name)}">${icon}${escapeHtml(displayLabel)}${escapeHtml(lockSuffix)}</option>`;
   });
 
   select.innerHTML = optionsHtml;
 
   if (dataList) {
-    dataList.innerHTML = sortedDates.map(d => `<option value="${escapeHtml(d)}">`).join("");
+    dataList.innerHTML = sortedItems.map(item => `<option value="${escapeHtml(item.name)}">`).join("");
   }
 
-  if (currentVal && (currentVal === "all" || sortedDates.some(d => d.toLowerCase() === currentVal.toLowerCase()))) {
-    const matched = sortedDates.find(d => d.toLowerCase() === currentVal.toLowerCase());
-    select.value = matched || currentVal;
+  if (currentVal && (currentVal === "all" || sortedItems.some(d => d.name.toLowerCase() === currentVal.toLowerCase()))) {
+    const matched = sortedItems.find(d => d.name.toLowerCase() === currentVal.toLowerCase());
+    select.value = matched ? matched.name : currentVal;
   } else {
     select.value = "all";
   }
@@ -10712,20 +10858,27 @@ function renderWorkDistribution() {
   const canCreate = window.db.canUserPerformAction("can_create");
 
   const activePeriod = getActiveDistributionPeriod();
+  const isDistLocked = window.db.isDistributionPeriodLocked ? window.db.isDistributionPeriodLocked(activePeriod) : false;
+  const distLockBadge = document.getElementById("dist-period-lock-badge");
+  if (distLockBadge) {
+    distLockBadge.style.display = isDistLocked ? "inline-flex" : "none";
+  }
+
   const allEntries = (window.db && typeof window.db.getWorkDistribution === "function")
     ? window.db.getWorkDistribution()
     : [];
 
-  // Filter entries for the selected distribution date or all
+  // Filter entries strictly by sheet `period` when set (so custom text sheets filter accurately without mixing dated rows)
   const periodEntries = (activePeriod && activePeriod !== "all")
     ? allEntries.filter(e => {
-      const actVal = formatDistDate(activePeriod).toLowerCase();
-      const p1 = formatDistDate(e.period || "").toLowerCase();
-      const p2 = formatDistDate(e.dist_date || "").toLowerCase();
-      const p3 = formatDistDate(e.date || "").toLowerCase();
-      return p1 === actVal || p2 === actVal || p3 === actVal ||
-        (e.period && e.period.trim().toLowerCase() === activePeriod.trim().toLowerCase()) ||
-        (e.dist_date && e.dist_date.trim().toLowerCase() === activePeriod.trim().toLowerCase());
+      const actRaw = activePeriod.trim().toLowerCase();
+      const actFormatted = formatDistDate(activePeriod).toLowerCase();
+      const rawPeriod = normalizePeriodDate(e.period || "").toLowerCase();
+      if (rawPeriod) {
+        return rawPeriod === actRaw || formatDistDate(e.period).toLowerCase() === actFormatted;
+      }
+      const rawDistDate = normalizePeriodDate(e.dist_date || e.date || "").toLowerCase();
+      return rawDistDate === actRaw || formatDistDate(rawDistDate).toLowerCase() === actFormatted;
     })
     : allEntries;
 
@@ -10886,8 +11039,8 @@ function renderWorkDistribution() {
         <td style="text-align: center; vertical-align: middle; font-weight: 700; font-family: var(--font-mono); color: #38bdf8;">${escapeHtml(floor || '-')}</td>
         <td class="col-total" style="text-align: right; vertical-align: middle; font-family: var(--font-mono); font-weight: 800; font-size: 0.875rem; color: #10b981; width: 110px; max-width: 125px; white-space: nowrap;">${total > 0 ? Math.round(total).toLocaleString() : '-'}</td>
         <td style="text-align: center; vertical-align: middle; white-space: nowrap;">
-          <span class="badge-tag inline" style="font-size: 0.75rem; font-weight: 700; background: rgba(14, 165, 233, 0.12); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.3);">
-            📅 ${escapeHtml(formatDistDate(item.dist_date || item.date || item.period || item.created_at))}
+          <span class="badge-tag inline" style="font-size: 0.75rem; font-weight: 700; background: rgba(14, 165, 233, 0.12); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.3);" title="Date: ${escapeHtml(formatDistDate(item.dist_date || item.date || item.created_at))}">
+            ${isDateLikeSheetName(item.period || item.dist_date) ? '📅 ' + escapeHtml(formatDistDate(item.period || item.dist_date || item.date || item.created_at)) : '🏷️ ' + escapeHtml(item.period || formatDistDate(item.dist_date || item.date || item.created_at))}
           </span>
         </td>
         <td style="text-align: center; vertical-align: middle; white-space: nowrap;">
@@ -11022,6 +11175,7 @@ function openDistributionEntryModal(id) {
   populateDistributionPeriods();
 
   const dateInput = document.getElementById("dist-entry-date");
+  const sheetLabelEl = document.getElementById("dist-entry-sheet-label");
 
   if (id) {
     const all = window.db.getWorkDistribution();
@@ -11031,10 +11185,24 @@ function openDistributionEntryModal(id) {
       return;
     }
 
+    const rowPeriod = item.period || item.dist_date || "";
+    if (window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(rowPeriod)) {
+      showToast(`🔒 Distribution Sheet "${rowPeriod}" is Locked! Unlock it from Sheet Setup to edit entries.`, "error");
+      return;
+    }
+
     if (titleEl) titleEl.textContent = "✏️ Edit Distribution Entry";
     if (idInput) idInput.value = item.id;
     if (dateInput) dateInput.value = toIsoDate(item.dist_date || item.date || item.period || item.created_at);
     if (periodInput) periodInput.value = item.period || "";
+    if (sheetLabelEl) {
+      if (item.period) {
+        sheetLabelEl.style.display = "block";
+        sheetLabelEl.textContent = `🏷️ Sheet: ${item.period}`;
+      } else {
+        sheetLabelEl.style.display = "none";
+      }
+    }
     if (srInput) srInput.value = item.sr_no || "";
     if (styleInput) styleInput.value = item.style_code || "";
     if (contInput) contInput.value = item.contractor_name || "";
@@ -11045,17 +11213,30 @@ function openDistributionEntryModal(id) {
     if (remarksInput) remarksInput.value = item.remarks || "";
     calculateDistEntryTotal();
   } else {
+    const activeP = getActiveDistributionPeriod();
+    if (activeP && activeP !== "all" && window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(activeP)) {
+      showToast(`🔒 Distribution Sheet "${activeP}" is Locked! Unlock it from Sheet Setup to add entries.`, "error");
+      return;
+    }
+
     if (titleEl) titleEl.textContent = "📦 Work Distribution Entry";
     if (idInput) idInput.value = "";
     if (dateInput) {
-      const activeP = getActiveDistributionPeriod();
-      if (activeP && activeP !== "all") {
+      if (activeP && activeP !== "all" && isDateLikeSheetName(activeP)) {
         dateInput.value = toIsoDate(activeP);
       } else {
         dateInput.value = new Date().toISOString().split("T")[0];
       }
     }
-    if (periodInput) periodInput.value = "";
+    if (periodInput) periodInput.value = (activeP && activeP !== "all") ? activeP : "";
+    if (sheetLabelEl) {
+      if (activeP && activeP !== "all") {
+        sheetLabelEl.style.display = "block";
+        sheetLabelEl.textContent = `🏷️ Saving to Sheet: ${activeP}`;
+      } else {
+        sheetLabelEl.style.display = "none";
+      }
+    }
 
     const allWork = window.db.getWorkDistribution();
     const nextSr = allWork.length + 1;
@@ -11099,8 +11280,14 @@ async function saveDistributionEntryAction(e) {
 
   const dist_date_val = document.getElementById("dist-entry-date")?.value || new Date().toISOString().split("T")[0];
   const formatted_date = formatDistDate(dist_date_val);
-  const period = formatted_date;
+  const explicitSheetPeriod = (document.getElementById("dist-entry-period")?.value || "").trim();
+  const period = explicitSheetPeriod || formatted_date;
   const dist_date = formatted_date;
+
+  if (window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(period)) {
+    showToast(`🔒 Distribution Sheet "${period}" is Locked! Unlock it from Sheet Setup first.`, "error");
+    return;
+  }
 
   const sr_no = parseInt(document.getElementById("dist-entry-sr")?.value, 10) || null;
   const style_code = (document.getElementById("dist-entry-style-code")?.value || "").trim().toUpperCase();
@@ -11236,6 +11423,10 @@ async function deleteDistributionEntryAction(id) {
   const all = window.db.getWorkDistribution();
   const numId = Number(id);
   const item = all.find(e => Number(e.id) === numId || String(e.id) === String(id));
+  if (item && window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(item.period || item.dist_date)) {
+    showToast(`🔒 Distribution Sheet "${item.period || item.dist_date}" is Locked! Unlock it from Sheet Setup to delete entries.`, "error");
+    return;
+  }
   const styleLabel = item ? `Style ${item.style_code} (${item.contractor_name})` : "this distribution entry";
 
   if (confirm(`Move ${styleLabel} to Trash?\nYou can restore it anytime from the Trash tab.`)) {
@@ -11259,7 +11450,7 @@ async function deleteDistributionEntryAction(id) {
   }
 }
 
-function openDistPeriodSetupModal(isNew = false) {
+function resetDistSetupFormToNew() {
   const setupId = document.getElementById("dist-setup-id");
   const sDate = document.getElementById("dist-setup-start-date");
   const eDate = document.getElementById("dist-setup-end-date");
@@ -11267,6 +11458,8 @@ function openDistPeriodSetupModal(isNew = false) {
   const dept = document.getElementById("dist-setup-dept");
   const status = document.getElementById("dist-setup-status");
   const notes = document.getElementById("dist-setup-notes");
+  const banner = document.getElementById("dist-setup-edit-banner");
+  const saveBtn = document.getElementById("btn-save-dist-setup");
 
   const todayIso = new Date().toISOString().split("T")[0];
   const todayFormatted = formatDistDate(todayIso);
@@ -11278,6 +11471,88 @@ function openDistPeriodSetupModal(isNew = false) {
   if (dept) dept.value = "Hand Embroidery Department";
   if (status) status.value = "Active";
   if (notes) notes.value = "";
+  if (banner) banner.style.display = "none";
+  if (saveBtn) saveBtn.textContent = "✓ Save & Open Sheet";
+}
+window.resetDistSetupFormToNew = resetDistSetupFormToNew;
+
+function editDistPeriodFromSetup(periodKey) {
+  const periods = window.db.getDistributionPeriods();
+  const target = periods.find(p =>
+    String(p.id) === String(periodKey) ||
+    normalizePeriodDate(p.period_name).toLowerCase() === normalizePeriodDate(periodKey).toLowerCase()
+  );
+  if (!target) return;
+
+  const setupId = document.getElementById("dist-setup-id");
+  const sDate = document.getElementById("dist-setup-start-date");
+  const eDate = document.getElementById("dist-setup-end-date");
+  const title = document.getElementById("dist-setup-name");
+  const dept = document.getElementById("dist-setup-dept");
+  const status = document.getElementById("dist-setup-status");
+  const notes = document.getElementById("dist-setup-notes");
+  const banner = document.getElementById("dist-setup-edit-banner");
+  const label = document.getElementById("dist-setup-edit-label");
+  const saveBtn = document.getElementById("btn-save-dist-setup");
+
+  if (setupId) setupId.value = target.id || "";
+  if (sDate) sDate.value = target.start_date || (isDateLikeSheetName(target.period_name) ? toIsoDate(target.period_name) : "");
+  if (eDate) eDate.value = target.end_date || target.start_date || "";
+  if (title) title.value = target.period_name || "";
+  if (dept) dept.value = target.department || "Hand Embroidery Department";
+  if (status) status.value = target.status || "Active";
+  if (notes) notes.value = target.notes || "";
+  if (banner) banner.style.display = "flex";
+  if (label) label.textContent = `✏️ Editing Sheet: ${target.period_name}`;
+  if (saveBtn) saveBtn.textContent = "✓ Update Sheet & Sync";
+  title?.focus();
+}
+window.editDistPeriodFromSetup = editDistPeriodFromSetup;
+
+async function toggleDistPeriodLockAction(periodKey) {
+  const periods = window.db.getDistributionPeriods();
+  const target = periods.find(p =>
+    String(p.id) === String(periodKey) ||
+    normalizePeriodDate(p.period_name).toLowerCase() === normalizePeriodDate(periodKey).toLowerCase()
+  );
+  if (!target) return;
+
+  const st = String(target.status || "Active").toLowerCase();
+  const nextStatus = (st === "locked" || st === "closed") ? "Active" : "Locked";
+
+  try {
+    await window.db.saveDistributionPeriod({
+      ...target,
+      id: target.id,
+      period_name: target.period_name,
+      status: nextStatus
+    });
+    if (document.getElementById("dist-setup-id")?.value === target.id && document.getElementById("dist-setup-status")) {
+      document.getElementById("dist-setup-status").value = nextStatus;
+    }
+    populateDistributionPeriods();
+    renderDistPeriodSetupList();
+    renderWorkDistribution();
+    showToast(
+      nextStatus === "Locked"
+        ? `🔒 Distribution Sheet "${target.period_name}" is now Locked (Read-Only)!`
+        : `🔓 Distribution Sheet "${target.period_name}" is now Unlocked (Open for Entries)!`,
+      "info"
+    );
+  } catch (err) {
+    showToast(`Error: ${err.message}`, "error");
+  }
+}
+window.toggleDistPeriodLockAction = toggleDistPeriodLockAction;
+
+function openDistPeriodSetupModal(isNew = false) {
+  resetDistSetupFormToNew();
+  const activePeriod = getActiveDistributionPeriod();
+  if (!isNew && activePeriod && activePeriod !== "all") {
+    const periods = window.db.getDistributionPeriods();
+    const cur = periods.find(p => normalizePeriodDate(p.period_name).toLowerCase() === activePeriod.toLowerCase());
+    if (cur) editDistPeriodFromSetup(cur.id || cur.period_name);
+  }
 
   renderDistPeriodSetupList();
   openModal("modal-dist-period-setup");
@@ -11300,7 +11575,7 @@ function renderDistPeriodSetupList() {
   if (countBadge) countBadge.textContent = `${periods.length} Sheets`;
 
   if (periods.length === 0) {
-    container.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 1rem; font-size: 0.8rem;">No distribution sheets configured yet. Click Save above to create today's sheet!</div>`;
+    container.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 1rem; font-size: 0.8rem;">No distribution sheets configured yet. Click Save above to create a sheet!</div>`;
     return;
   }
 
@@ -11311,19 +11586,30 @@ function renderDistPeriodSetupList() {
       return ep.toLowerCase() === pName.toLowerCase();
     });
     const isAct = pName.toLowerCase() === activePeriod.trim().toLowerCase();
+    const st = String(p.status || "Active");
+    const isLocked = st.toLowerCase() === "locked" || st.toLowerCase() === "closed";
 
     return `
-      <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border-color); background: ${isAct ? 'rgba(16, 185, 129, 0.08)' : 'transparent'};">
-        <div>
-          <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <strong style="font-family: var(--font-mono); font-size: 0.85rem; color: ${isAct ? '#10b981' : 'var(--text-main)'};">📅 ${escapeHtml(pName)}</strong>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border-color); background: ${isAct ? 'rgba(16, 185, 129, 0.08)' : 'transparent'};">
+        <div style="min-width: 185px; flex: 1;">
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            <strong style="font-family: var(--font-mono); font-size: 0.85rem; color: ${isAct ? '#10b981' : 'var(--text-main)'};">
+              ${isLocked ? '🔒 ' : (isDateLikeSheetName(pName) ? '📅 ' : '🏷️ ')}${escapeHtml(pName)}
+            </strong>
             ${isAct ? '<span class="badge-tag success" style="font-size: 0.65rem; padding: 1px 6px;">Active</span>' : ''}
+            ${isLocked ? `<span class="badge-tag rose inline" style="font-size: 0.65rem; padding: 1px 6px;">${escapeHtml(st)}</span>` : ''}
           </div>
           <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;">
-            ${p.department || 'Hand Embroidery'} • ${pEntries.length} Style Allocations
+            ${escapeHtml(p.department || 'Hand Embroidery')} • ${pEntries.length} Style Allocations${p.notes ? ` • ${escapeHtml(p.notes)}` : ''}
           </div>
         </div>
-        <div style="display: flex; gap: 0.4rem; align-items: center;">
+        <div style="display: flex; gap: 0.3rem; align-items: center; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary btn-xs" style="padding: 2px 7px; font-size: 0.725rem;" onclick="editDistPeriodFromSetup('${escapeHtml(p.id || pName)}')" title="Edit sheet name, date, status or notes">
+            ✏️ Edit
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs" style="padding: 2px 7px; font-size: 0.725rem; ${isLocked ? 'color:#10b981;' : 'color:#f59e0b;'}" onclick="toggleDistPeriodLockAction('${escapeHtml(p.id || pName)}')" title="${isLocked ? 'Unlock sheet' : 'Lock sheet (Read-Only)'}">
+            ${isLocked ? '🔓 Unlock' : '🔒 Lock'}
+          </button>
           ${!isAct ? `
             <button type="button" class="btn btn-secondary btn-xs" style="padding: 2px 7px; font-size: 0.725rem;" onclick="selectDistPeriodFromSetup('${escapeHtml(pName)}')">
               Switch To
@@ -11353,6 +11639,7 @@ function selectDistPeriodFromSetup(periodName) {
 async function saveDistPeriodAction(e) {
   if (e && e.preventDefault) e.preventDefault();
 
+  const periodId = (document.getElementById("dist-setup-id")?.value || "").trim();
   const titleInp = document.getElementById("dist-setup-name");
   const sDateInp = document.getElementById("dist-setup-start-date");
   const eDateInp = document.getElementById("dist-setup-end-date");
@@ -11366,9 +11653,10 @@ async function saveDistPeriodAction(e) {
     return;
   }
 
-  const sDateVal = sDateInp?.value || toIsoDate(period_name);
+  const sDateVal = sDateInp?.value || (isDateLikeSheetName(period_name) ? toIsoDate(period_name) : new Date().toISOString().split("T")[0]);
 
   const periodObj = {
+    id: periodId || undefined,
     period_name,
     start_date: sDateVal,
     end_date: eDateInp?.value || sDateVal,
@@ -11388,7 +11676,11 @@ async function saveDistPeriodAction(e) {
     renderDistPeriodSetupList();
     closeModal("modal-dist-period-setup");
     renderWorkDistribution();
-    showToast(`✓ Distribution sheet "${period_name}" created & synced to Neon!`);
+    showToast(
+      periodId
+        ? `✓ Distribution sheet "${period_name}" updated & synced to Neon!`
+        : `✓ Distribution sheet "${period_name}" created & synced to Neon!`
+    );
   } catch (err) {
     showToast(`Error saving sheet: ${err.message}`, "error");
   }

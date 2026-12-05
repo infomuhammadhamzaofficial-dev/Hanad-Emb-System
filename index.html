@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=80">
+  <link rel="stylesheet" href="style.css?v=82">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -1837,6 +1837,9 @@
                 title="Switch between dropdown and typing period name" style="display: none;">
                 ✏️ Type Period
               </button>
+              <span id="dist-period-lock-badge" class="badge-tag rose inline" style="display: none; font-size: 0.72rem; font-weight: 800;">
+                🔒 Sheet Locked
+              </span>
             </div>
           </div>
         </div>
@@ -2059,6 +2062,9 @@
                 title="Switch between dropdown and typing period name" style="padding: 4px 8px; font-size: 0.75rem;">
                 ✏️ Type Period
               </button>
+              <span id="payment-period-lock-badge" class="badge-tag rose inline" style="display: none; font-size: 0.72rem; font-weight: 800;">
+                🔒 Sheet Locked
+              </span>
             </div>
           </div>
         </div>
@@ -3102,11 +3108,6 @@
               <label for="entry-contractor">Contractor Name *:</label>
               <input type="text" class="app-input" id="entry-contractor" list="contractors-datalist"
                 placeholder="e.g. Touseef, Asif" required tabindex="3">
-              <small id="entry-contractor-lock-hint"
-                style="display: none; color: var(--text-muted); font-size: 0.71rem; margin-top: 3px;">
-                🔒 Contractor Name can only be changed from <strong>Master Inventory</strong> or <strong>Work
-                  Distribution</strong>
-              </small>
               <datalist id="contractors-datalist"></datalist>
             </div>
 
@@ -3533,10 +3534,6 @@
               style="opacity: 0.78; cursor: not-allowed; background: var(--bg-surface);"
               placeholder="e.g. Touseef, Naveed"
               title="Contractor Name can only be changed from Master Inventory or Work Distribution">
-            <small style="color: var(--text-muted); font-size: 0.71rem; margin-top: 3px; display: block;">
-              🔒 Contractor Name can only be changed from <strong>Master Inventory</strong> or <strong>Work
-                Distribution</strong>
-            </small>
           </div>
 
           <!-- Quantities (Dynamically adjusted based on type) -->
@@ -3800,14 +3797,19 @@
       <form id="form-sheet-setup">
         <input type="hidden" id="sheet-setup-id" value="">
         <div class="modal-body">
+          <div id="sheet-setup-edit-banner"
+            style="display: none; margin-bottom: 0.85rem; padding: 0.55rem 0.75rem; border-radius: var(--radius-sm); background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.78rem;">
+            <span id="sheet-setup-edit-label" style="font-weight: 700; color: #0284c7;">Editing Existing Sheet</span>
+            <button type="button" class="btn btn-secondary btn-xs" onclick="resetPaymentSheetSetupToNew()">＋ New Sheet</button>
+          </div>
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="sheet-setup-start-date">Period Start Date *:</label>
-              <input type="date" class="app-input" id="sheet-setup-start-date" required>
+              <label for="sheet-setup-start-date">Period Start Date:</label>
+              <input type="date" class="app-input" id="sheet-setup-start-date">
             </div>
             <div class="form-group">
-              <label for="sheet-setup-end-date">Period End Date *:</label>
-              <input type="date" class="app-input" id="sheet-setup-end-date" required>
+              <label for="sheet-setup-end-date">Period End Date:</label>
+              <input type="date" class="app-input" id="sheet-setup-end-date">
             </div>
           </div>
 
@@ -4406,6 +4408,7 @@
                 *:</label>
               <input type="date" class="app-input" id="dist-entry-date" required>
               <input type="hidden" id="dist-entry-period" value="">
+              <small id="dist-entry-sheet-label" style="display: none; color: var(--primary); font-size: 0.72rem; font-weight: 700; margin-top: 3px;"></small>
             </div>
             <div class="form-group">
               <label for="dist-entry-sr">SR NO:</label>
@@ -4512,27 +4515,32 @@
         <input type="hidden" id="dist-setup-id" value="">
         <input type="hidden" id="dist-setup-end-date" value="">
         <div class="modal-body">
+          <div id="dist-setup-edit-banner"
+            style="display: none; margin-bottom: 0.85rem; padding: 0.55rem 0.75rem; border-radius: var(--radius-sm); background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.78rem;">
+            <span id="dist-setup-edit-label" style="font-weight: 700; color: #0284c7;">Editing Existing Sheet</span>
+            <button type="button" class="btn btn-secondary btn-xs" onclick="resetDistSetupFormToNew()">＋ New Sheet</button>
+          </div>
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="dist-setup-start-date">Distribution Date 🗓️ *:</label>
-              <input type="date" class="app-input" id="dist-setup-start-date" required>
+              <label for="dist-setup-start-date">Distribution Date 🗓️:</label>
+              <input type="date" class="app-input" id="dist-setup-start-date">
             </div>
             <div class="form-group">
               <label for="dist-setup-status">Status:</label>
               <select class="app-select" id="dist-setup-status">
                 <option value="Active">Active (Open for Entries)</option>
-                <option value="Locked">Locked (Completed)</option>
-                <option value="Closed">Closed</option>
+                <option value="Locked">Locked (Read-Only)</option>
+                <option value="Closed">Closed (Read-Only)</option>
               </select>
             </div>
           </div>
 
           <div class="form-group">
             <label for="dist-setup-name">Sheet Name / Date 🏷️ *:</label>
-            <input type="text" class="app-input" id="dist-setup-name" required placeholder="e.g. 21-Nov-2026"
+            <input type="text" class="app-input" id="dist-setup-name" required placeholder="e.g. 21-Nov-2026 or Lot 1 Dec"
               style="font-weight: 700; font-family: var(--font-mono);">
             <small style="font-size: 0.725rem; color: var(--text-muted); margin-top: 2px;">
-              Date select karnay par sheet ka naam khud ban jayega (maslan 21-Nov-2026), ya customize karein.
+              Auto-fills from date above, or type any custom Sheet Name (e.g. Lot 1 Dec).
             </small>
           </div>
 
@@ -6041,13 +6049,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=80"></script>
-  <script src="db.js?v=80"></script>
-  <script src="app.js?v=80"></script>
+  <script src="data.js?v=82"></script>
+  <script src="db.js?v=82"></script>
+  <script src="app.js?v=82"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=80').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=82').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
