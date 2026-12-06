@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=82">
+  <link rel="stylesheet" href="style.css?v=83">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -5874,6 +5874,9 @@
       <form id="form-wages-entry">
         <input type="hidden" id="wages-entry-id">
         <div class="modal-body">
+          <div id="wages-entry-multi-warning" role="alert"
+            style="display: none; margin-bottom: 0.75rem; padding: 0.45rem 0.75rem; border-radius: var(--radius-sm); background: rgba(244, 63, 94, 0.1); border: 1px solid rgba(244, 63, 94, 0.45); color: var(--accent-rose, #e11d48); font-size: 0.76rem; font-weight: 700; line-height: 1.35;">
+          </div>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.85rem;">
             <div class="form-group">
               <label for="wages-entry-period">Payment Period *</label>
@@ -5885,8 +5888,8 @@
             </div>
             <div class="form-group">
               <label for="wages-entry-style">Style Code *</label>
-              <input type="text" class="app-input" id="wages-entry-style" list="datalist-audit-styles" required
-                placeholder="E.G. JLS-26-857">
+              <input type="text" class="app-input" id="wages-entry-style" list="audit-styles-datalist" autocomplete="off"
+                required placeholder="E.G. JLS-26-857">
             </div>
             <div class="form-group">
               <label for="wages-entry-category">Category *</label>
@@ -6049,13 +6052,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=82"></script>
-  <script src="db.js?v=82"></script>
-  <script src="app.js?v=82"></script>
+  <script src="data.js?v=83"></script>
+  <script src="db.js?v=83"></script>
+  <script src="app.js?v=83"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=82').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=83').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

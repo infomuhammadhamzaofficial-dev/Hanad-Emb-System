@@ -15455,6 +15455,10 @@ function initContractorWagesView() {
 
   ["wages-entry-pcs", "wages-entry-cutting", "wages-entry-cont-rate", "wages-entry-kar-rate", "wages-entry-cont-pct", "wages-entry-head-pct", "wages-entry-other-rec", "wages-entry-deduction"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", () => {
+      if (id === "wages-entry-pcs") {
+        const pcsInput = document.getElementById("wages-entry-pcs");
+        if (pcsInput) pcsInput.dataset.autoFetched = "0";
+      }
       if (id === "wages-entry-cont-pct") {
         const v = Math.min(100, Math.max(0, Number(document.getElementById(id).value) || 0));
         const hEl = document.getElementById("wages-entry-head-pct");
@@ -15478,6 +15482,9 @@ function initContractorWagesView() {
   document.getElementById("wages-entry-style")?.addEventListener("input", () => autoFillCutting(true));
   document.getElementById("wages-entry-style")?.addEventListener("change", () => autoFillCutting(true));
   document.getElementById("wages-entry-category")?.addEventListener("change", () => autoFillCutting(false));
+  document.getElementById("wages-entry-period")?.addEventListener("change", () => {
+    if (!document.getElementById("wages-entry-id")?.value) autoFillCutting(true);
+  });
 }
 
 function renderContractorWagesView() {
@@ -16498,51 +16505,313 @@ function populateWagesContractorSelect(selectEl, selectedName = "") {
   selectEl.innerHTML = options.join("");
 }
 
+function parsePaymentSheetContractors(rawName) {
+  const clean = (rawName || "").trim();
+  if (!clean || clean === "-" || clean.toLowerCase() === "unassigned") {
+    return { names: [], explicitCount: 0, isJointKeyword: false };
+  }
+
+  const countMatch = clean.match(/^(\d+)\s*contractors?$/i);
+  if (countMatch) {
+    const cnt = parseInt(countMatch[1], 10) || 0;
+    return { names: [], explicitCount: cnt, isJointKeyword: cnt > 1 };
+  }
+
+  if (/^(?:joint|shared)\b/i.test(clean)) {
+    return { names: [], explicitCount: 0, isJointKeyword: true };
+  }
+
+  const knownContractors = (window.db && typeof window.db.getContractors === "function")
+    ? (window.db.getContractors() || []).map(c => c.name).filter(Boolean)
+    : [];
+
+  const directKnown = knownContractors.find(k => k.toLowerCase() === clean.toLowerCase());
+  if (directKnown) {
+    return { names: [directKnown], explicitCount: 1, isJointKeyword: false };
+  }
+
+  const aliasMap = {
+    imt: "imtiaz",
+    imtiaz: "imtiaz",
+    asif: "asif",
+    sho: "shoaib",
+    shoaib: "shoaib",
+    tou: "touseef",
+    tous: "touseef",
+    touseef: "touseef",
+    asim: "asim",
+    nav: "naveed",
+    navi: "naveed",
+    naw: "naveed",
+    naweed: "naveed",
+    naveed: "naveed"
+  };
+
+  let tokens = clean
+    .split(/(?:\s*[/,&+]+\s*|\s+and\s+)/i)
+    .map(t => t.trim())
+    .filter(Boolean);
+
+  if (tokens.length === 1 && tokens[0].includes("-")) {
+    const hyphenParts = tokens[0].split(/\s*-\s*/).map(t => t.trim()).filter(Boolean);
+    const allKnownOrAlias = hyphenParts.length > 1 && hyphenParts.every(part => {
+      const pLow = part.toLowerCase();
+      return Boolean(aliasMap[pLow]) || knownContractors.some(k => k.toLowerCase() === pLow || k.toLowerCase().startsWith(pLow));
+    });
+    if (allKnownOrAlias) tokens = hyphenParts;
+  }
+
+  const uniqueNames = [];
+  const seen = new Set();
+  tokens.forEach(tok => {
+    const tLow = tok.toLowerCase();
+    const canonicalLow = aliasMap[tLow] || tLow;
+    const exactKnown = knownContractors.find(k => k.toLowerCase() === canonicalLow)
+      || knownContractors.find(k => k.toLowerCase() === tLow)
+      || knownContractors.find(k => k.toLowerCase().startsWith(tLow));
+    const displayName = exactKnown || (aliasMap[tLow] ? toProperCase(aliasMap[tLow]) : toProperCase(tok));
+    const key = displayName.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueNames.push(displayName);
+    }
+  });
+
+  return {
+    names: uniqueNames,
+    explicitCount: uniqueNames.length,
+    isJointKeyword: false
+  };
+}
+
+function getPaymentSheetMatchForWages(styleCode, category, period, allowCategoryAutoSelect = true) {
+  if (!window.db || typeof window.db.getPaymentSheets !== "function") return null;
+  const code = (styleCode || "").trim().toUpperCase();
+  if (!code) return null;
+
+  const curCat = (category || "SHIRT").trim().toUpperCase();
+  const cleanPeriod = (period || "").trim();
+  const payList = window.db.getPaymentSheets() || [];
+
+  const getRowStyle = (p) => (p.style_code || "").trim().toUpperCase();
+  const getRowCat = (p) => (p.working || p.category || "SHIRT").trim().toUpperCase();
+  const periodsMatch = (p1, p2) => {
+    const a = (p1 || "").trim().toLowerCase();
+    const b = (p2 || "").trim().toLowerCase();
+    if (!a || !b || a === "all" || b === "all") return false;
+    if (a === b) return true;
+    const aParts = a.split(/\s+(?:to|-)\s+/i);
+    const bParts = b.split(/\s+(?:to|-)\s+/i);
+    const aStart = (aParts[0] || "").replace(/[^0-9a-z]/gi, "");
+    const bStart = (bParts[0] || "").replace(/[^0-9a-z]/gi, "");
+    if (!aStart || !bStart || aStart !== bStart) return false;
+    if (aParts.length > 1 && bParts.length > 1) {
+      const aEnd = (aParts[1] || "").replace(/[^0-9a-z]/gi, "");
+      const bEnd = (bParts[1] || "").replace(/[^0-9a-z]/gi, "");
+      return aEnd === bEnd || aEnd.startsWith(bEnd) || bEnd.startsWith(aEnd);
+    }
+    return true;
+  };
+
+  let matchedRows = [];
+  let matchedCat = curCat;
+
+  // 1. Prioritize active Payment Period rows matching Style Code + Category
+  if (cleanPeriod) {
+    const periodRows = payList.filter(p => periodsMatch(p.period, cleanPeriod) && getRowStyle(p) === code);
+    const exactPeriodCatRows = periodRows.filter(p => getRowCat(p) === curCat);
+    if (exactPeriodCatRows.length > 0) {
+      matchedRows = exactPeriodCatRows;
+      matchedCat = curCat;
+    } else if (allowCategoryAutoSelect && periodRows.length > 0) {
+      matchedCat = getRowCat(periodRows[0]);
+      matchedRows = periodRows.filter(p => getRowCat(p) === matchedCat);
+    }
+  }
+
+  // 2. Fallback to Payment Sheet rows across periods if not found in current period
+  if (matchedRows.length === 0) {
+    const allStyleRows = payList.filter(p => getRowStyle(p) === code);
+    const allCatRows = allStyleRows.filter(p => getRowCat(p) === curCat);
+    if (allCatRows.length > 0) {
+      const targetPeriod = (allCatRows[0].period || "").trim().toLowerCase();
+      matchedCat = curCat;
+      matchedRows = allCatRows.filter(p => (p.period || "").trim().toLowerCase() === targetPeriod);
+    } else if (allowCategoryAutoSelect && allStyleRows.length > 0) {
+      matchedCat = getRowCat(allStyleRows[0]);
+      const targetPeriod = (allStyleRows[0].period || "").trim().toLowerCase();
+      matchedRows = allStyleRows.filter(p => getRowCat(p) === matchedCat && (p.period || "").trim().toLowerCase() === targetPeriod);
+    }
+  }
+
+  if (matchedRows.length === 0) return null;
+
+  let cutQty = 0;
+  for (const p of matchedRows) {
+    const c = parseInt(p.cut_qty != null ? p.cut_qty : p.total_pcs, 10) || 0;
+    if (c > 0) {
+      cutQty = c;
+      break;
+    }
+  }
+
+  const prodPcs = matchedRows.reduce((sum, p) => {
+    return sum + (parseInt(p.prod_pcs_qty != null ? p.prod_pcs_qty : p.paid_pcs, 10) || 0);
+  }, 0);
+
+  const allNames = [];
+  const seenNames = new Set();
+  let maxExplicitCount = 0;
+  let hasJointKeyword = false;
+
+  matchedRows.forEach(p => {
+    let rawCont = (p.contractor_name || "").trim();
+    if (!rawCont && typeof window.db.getContractorForStyle === "function") {
+      const distAssigned = window.db.getContractorForStyle(code, matchedCat);
+      if (distAssigned && distAssigned.contractor_name) {
+        rawCont = distAssigned.contractor_name;
+      }
+    }
+    const parsed = parsePaymentSheetContractors(rawCont);
+    if (parsed.isJointKeyword) hasJointKeyword = true;
+    if (parsed.explicitCount > maxExplicitCount) maxExplicitCount = parsed.explicitCount;
+    parsed.names.forEach(n => {
+      const key = n.toLowerCase();
+      if (!seenNames.has(key)) {
+        seenNames.add(key);
+        allNames.push(n);
+      }
+    });
+  });
+
+  const contractorCount = allNames.length > 1 ? allNames.length : maxExplicitCount;
+  const isMultiContractor = allNames.length > 1 || hasJointKeyword || maxExplicitCount > 1;
+
+  return {
+    matchedCategory: matchedCat,
+    cutQty,
+    prodPcs,
+    contractorNames: allNames,
+    contractorCount,
+    isMultiContractor
+  };
+}
+
+function setWagesEntryMultiWarning(payMatch) {
+  const warnEl = document.getElementById("wages-entry-multi-warning");
+  if (!warnEl) return;
+  if (!payMatch || !payMatch.isMultiContractor) {
+    warnEl.style.display = "none";
+    warnEl.textContent = "";
+    return;
+  }
+
+  const countText = payMatch.contractorCount > 1
+    ? `${payMatch.contractorCount} contractors`
+    : "multiple contractors";
+  const namesText = payMatch.contractorNames && payMatch.contractorNames.length > 1
+    ? ` (${payMatch.contractorNames.join(", ")})`
+    : "";
+
+  warnEl.textContent = `⚠ Please enter Production Pcs manually because this style was made by ${countText}${namesText} in the Payment Sheet.`;
+  warnEl.style.display = "block";
+}
+
 function autoFillWagesEntryCuttingFromMaster(allowCategoryAutoSelect = true) {
   if (!window.db) return;
   const styleEl = document.getElementById("wages-entry-style");
   const catEl = document.getElementById("wages-entry-category");
+  const periodEl = document.getElementById("wages-entry-period");
   const cutEl = document.getElementById("wages-entry-cutting");
+  const pcsEl = document.getElementById("wages-entry-pcs");
   if (!styleEl || !cutEl) return;
 
+  const isEditMode = Boolean((document.getElementById("wages-entry-id")?.value || "").trim());
   const code = (styleEl.value || "").trim().toUpperCase();
+  const period = (periodEl?.value || "").trim();
+
   if (!code) {
-    if (!document.getElementById("wages-entry-id")?.value) {
+    styleEl.dataset.lastLookupKey = "";
+    setWagesEntryMultiWarning(null);
+    if (!isEditMode) {
       cutEl.value = 0;
+      if (pcsEl) {
+        pcsEl.value = 0;
+        pcsEl.placeholder = "";
+        pcsEl.dataset.autoFetched = "0";
+      }
       updateWagesEntryModalPreview();
     }
     return;
   }
 
   const curCat = (catEl?.value || "SHIRT").trim().toUpperCase();
-  const masterList = window.db.getMasterInventory() || [];
+  const payMatch = getPaymentSheetMatchForWages(code, curCat, period, allowCategoryAutoSelect);
 
-  let match = masterList.find(m =>
-    (m.style_code || "").trim().toUpperCase() === code &&
-    (m.category || "SHIRT").trim().toUpperCase() === curCat
-  );
-
-  if (!match && allowCategoryAutoSelect) {
-    match = masterList.find(m => (m.style_code || "").trim().toUpperCase() === code);
-    if (match && match.category && catEl) {
-      const mCatUpper = match.category.trim().toUpperCase();
-      const hasOption = Array.from(catEl.options).some(o => o.value.toUpperCase() === mCatUpper);
-      if (hasOption) catEl.value = mCatUpper;
+  let effectiveCat = curCat;
+  if (payMatch && payMatch.matchedCategory && catEl && allowCategoryAutoSelect) {
+    const hasOption = Array.from(catEl.options).some(o => o.value.toUpperCase() === payMatch.matchedCategory);
+    if (hasOption) {
+      catEl.value = payMatch.matchedCategory;
+      effectiveCat = payMatch.matchedCategory;
     }
   }
 
-  if (match && match.cut_qty != null) {
-    cutEl.value = parseInt(match.cut_qty, 10) || 0;
+  const lookupKey = `${period.toLowerCase()}__${code}__${effectiveCat}__${payMatch ? (payMatch.isMultiContractor ? "M" : "S") : "N"}`;
+  if (styleEl.dataset.lastLookupKey === lookupKey) {
+    setWagesEntryMultiWarning(payMatch);
+    return;
+  }
+  styleEl.dataset.lastLookupKey = lookupKey;
+
+  const masterList = window.db.getMasterInventory() || [];
+  let masterMatch = masterList.find(m =>
+    (m.style_code || "").trim().toUpperCase() === code &&
+    (m.category || "SHIRT").trim().toUpperCase() === effectiveCat
+  );
+
+  if (!payMatch && !masterMatch && allowCategoryAutoSelect) {
+    masterMatch = masterList.find(m => (m.style_code || "").trim().toUpperCase() === code);
+    if (masterMatch && masterMatch.category && catEl) {
+      const mCatUpper = masterMatch.category.trim().toUpperCase();
+      const hasOption = Array.from(catEl.options).some(o => o.value.toUpperCase() === mCatUpper);
+      if (hasOption) {
+        catEl.value = mCatUpper;
+        effectiveCat = mCatUpper;
+      }
+    }
+  }
+
+  if (payMatch) {
+    const masterCut = masterMatch && masterMatch.cut_qty != null ? (parseInt(masterMatch.cut_qty, 10) || 0) : 0;
+    cutEl.value = payMatch.cutQty > 0 ? payMatch.cutQty : masterCut;
+
+    if (payMatch.isMultiContractor) {
+      if (pcsEl) {
+        pcsEl.value = "";
+        pcsEl.placeholder = "Enter manually";
+        pcsEl.dataset.autoFetched = "0";
+      }
+      setWagesEntryMultiWarning(payMatch);
+    } else {
+      if (pcsEl) {
+        pcsEl.value = payMatch.prodPcs;
+        pcsEl.placeholder = "";
+        pcsEl.dataset.autoFetched = "1";
+      }
+      setWagesEntryMultiWarning(null);
+    }
   } else {
-    const payList = window.db.getPaymentSheets ? (window.db.getPaymentSheets() || []) : [];
-    const payMatch = payList.find(p =>
-      (p.style_code || "").trim().toUpperCase() === code &&
-      (p.category || p.working || "SHIRT").trim().toUpperCase() === (catEl?.value || "SHIRT").trim().toUpperCase()
-    ) || payList.find(p => (p.style_code || "").trim().toUpperCase() === code);
-    if (payMatch) {
-      cutEl.value = parseInt(payMatch.cut_qty != null ? payMatch.cut_qty : payMatch.total_pcs, 10) || 0;
-    } else if (!document.getElementById("wages-entry-id")?.value) {
+    setWagesEntryMultiWarning(null);
+    if (masterMatch && masterMatch.cut_qty != null) {
+      cutEl.value = parseInt(masterMatch.cut_qty, 10) || 0;
+    } else if (!isEditMode) {
       cutEl.value = 0;
+    }
+    if (!isEditMode && pcsEl) {
+      pcsEl.value = 0;
+      pcsEl.placeholder = "";
+      pcsEl.dataset.autoFetched = "0";
     }
   }
 
@@ -16556,16 +16825,27 @@ function openWagesEntryModal(editId = null) {
     : "";
 
   const existing = editId ? window.db.getContractorPaySplits().find(i => i.id === editId) : null;
+  if (typeof populateAuditStylesDatalist === "function") {
+    populateAuditStylesDatalist();
+  }
 
   document.getElementById("wages-entry-id").value = existing ? existing.id : "";
   document.getElementById("modal-wages-entry-title").textContent = existing ? `Edit Row: ${existing.style_code}` : "Add Contractor Wages Row";
   document.getElementById("wages-entry-period").value = existing ? existing.period : period;
   populateWagesContractorSelect(document.getElementById("wages-entry-contractor"), existing ? existing.contractor_name : activeCont);
 
-  document.getElementById("wages-entry-style").value = existing ? existing.style_code : "";
+  const styleInputEl = document.getElementById("wages-entry-style");
+  const pcsInputEl = document.getElementById("wages-entry-pcs");
+  styleInputEl.value = existing ? existing.style_code : "";
+  styleInputEl.dataset.lastLookupKey = existing
+    ? `${(existing.period || "").trim().toLowerCase()}__${(existing.style_code || "").trim().toUpperCase()}__${(existing.category || "SHIRT").trim().toUpperCase()}`
+    : "";
+
   document.getElementById("wages-entry-category").value = existing ? existing.category : "SHIRT";
   document.getElementById("wages-entry-cutting").value = existing ? existing.cutting_qty : 0;
-  document.getElementById("wages-entry-pcs").value = existing ? existing.pcs_qty : 0;
+  pcsInputEl.value = existing ? existing.pcs_qty : 0;
+  pcsInputEl.placeholder = "";
+  pcsInputEl.dataset.autoFetched = "0";
   document.getElementById("wages-entry-cont-rate").value = existing ? existing.contractor_rate : 0;
   document.getElementById("wages-entry-kar-rate").value = existing ? existing.karigar_rate : 0;
   document.getElementById("wages-entry-cont-pct").value = existing ? existing.contractor_comm_pct : 60;
@@ -16573,6 +16853,13 @@ function openWagesEntryModal(editId = null) {
   document.getElementById("wages-entry-other-rec").value = existing ? existing.other_rec_pcs : 0;
   document.getElementById("wages-entry-deduction").value = existing ? existing.deduction_pcs : 0;
   document.getElementById("wages-entry-remarks").value = existing ? existing.remarks : "";
+
+  if (existing) {
+    const existingPayMatch = getPaymentSheetMatchForWages(existing.style_code, existing.category, existing.period, false);
+    setWagesEntryMultiWarning(existingPayMatch);
+  } else {
+    setWagesEntryMultiWarning(null);
+  }
 
   const statusEl = document.getElementById("wages-entry-inline-status");
   if (statusEl) {
@@ -16647,11 +16934,19 @@ async function saveWagesEntryFromModal() {
   // Keep modal open for continuous entries: reset style/qty/rate/remarks, preserve period & contractor
   document.getElementById("wages-entry-id").value = "";
   const styleEl = document.getElementById("wages-entry-style");
-  if (styleEl) styleEl.value = "";
+  if (styleEl) {
+    styleEl.value = "";
+    styleEl.dataset.lastLookupKey = "";
+  }
   const cutEl = document.getElementById("wages-entry-cutting");
   if (cutEl) cutEl.value = 0;
   const pcsEl = document.getElementById("wages-entry-pcs");
-  if (pcsEl) pcsEl.value = 0;
+  if (pcsEl) {
+    pcsEl.value = 0;
+    pcsEl.placeholder = "";
+    pcsEl.dataset.autoFetched = "0";
+  }
+  setWagesEntryMultiWarning(null);
   const cRateEl = document.getElementById("wages-entry-cont-rate");
   if (cRateEl) cRateEl.value = 0;
   const kRateEl = document.getElementById("wages-entry-kar-rate");
