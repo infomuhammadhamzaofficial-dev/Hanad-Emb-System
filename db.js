@@ -29,7 +29,8 @@ const DB_KEYS = {
   CONTRACTOR_PARCHAS: "hand_emb_contractor_parchas_v1",
   DESIGNER_SAMPLES: "hand_emb_designer_samples_v1",
   CONTRACTOR_PAY_SPLITS: "hand_emb_contractor_pay_splits_v1",
-  CONTRACTOR_ADVANCES: "hand_emb_contractor_advances_v1"
+  CONTRACTOR_ADVANCES: "hand_emb_contractor_advances_v1",
+  CONTRACTOR_COMM_SETTINGS: "hand_emb_contractor_comm_settings_v1"
 };
 
 // ====================================================================
@@ -802,6 +803,16 @@ class DatabaseService {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );`
     );
+    await this.executeNeonQuery(
+      `CREATE TABLE IF NOT EXISTS contractor_period_comm_settings (
+        id VARCHAR(180) PRIMARY KEY,
+        period VARCHAR(150) NOT NULL,
+        contractor_name VARCHAR(100) NOT NULL,
+        contractor_comm_pct NUMERIC(5,2) NOT NULL DEFAULT 60,
+        head_comm_pct NUMERIC(5,2) NOT NULL DEFAULT 40,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );`
+    );
   }
 
   computeContractorPayRowMetrics(row, allPeriodSplits = null) {
@@ -811,8 +822,10 @@ class DatabaseService {
     const karigarRate = Number(row.karigar_rate) || 0;
     const otherRecPcs = parseInt(row.other_rec_pcs, 10) || 0;
     const deductionPcs = parseInt(row.deduction_pcs, 10) || 0;
-    const contPct = row.contractor_comm_pct != null ? Number(row.contractor_comm_pct) : 60;
-    const headPct = row.head_comm_pct != null ? Number(row.head_comm_pct) : (100 - contPct);
+    const rawContPct = row.contractor_comm_pct != null && row.contractor_comm_pct !== "" ? Number(row.contractor_comm_pct) : NaN;
+    const contPct = !isNaN(rawContPct) ? rawContPct : 60;
+    const rawHeadPct = row.head_comm_pct != null && row.head_comm_pct !== "" ? Number(row.head_comm_pct) : NaN;
+    const headPct = !isNaN(rawHeadPct) ? rawHeadPct : Math.max(0, Number((100 - contPct).toFixed(2)));
 
     const carigerAmount = Math.round(pcsQty * karigarRate);
     // Commission only applies when BOTH Contractor Rate and Karigar Rate are entered (> 0)
@@ -847,12 +860,14 @@ class DatabaseService {
     if (siblings.length > 1) {
       effectiveCuttingQty = Math.max(cuttingQty, ...siblings.map(s => parseInt(s.cutting_qty, 10) || 0));
       sharedPcsTotal = siblings.reduce((sum, s) => sum + (parseInt(s.pcs_qty, 10) || 0), 0);
-      sharedOtherTotal = siblings.reduce((sum, s) => sum + (parseInt(s.other_rec_pcs, 10) || 0), 0);
-      // Style deduction is counted ONLY ONCE across all sharing contractors (never multiplied by contractor count)
+      // Both Style Other/Prev Rec and Style Deduction are counted ONLY ONCE (1x) across all sharing contractors
+      sharedOtherTotal = Math.max(0, ...siblings.map(s => parseInt(s.other_rec_pcs, 10) || 0));
       sharedDedTotal = Math.max(0, ...siblings.map(s => parseInt(s.deduction_pcs, 10) || 0));
       totalAccountedPcs = sharedPcsTotal + sharedOtherTotal + sharedDedTotal;
     }
     const balancePcs = effectiveCuttingQty - totalAccountedPcs;
+    const effectiveOtherRecPcs = siblings.length > 1 ? sharedOtherTotal : otherRecPcs;
+    const effectiveDeductionPcs = siblings.length > 1 ? sharedDedTotal : deductionPcs;
 
     return {
       pcsQty,
@@ -860,8 +875,10 @@ class DatabaseService {
       contractorRate,
       karigarRate,
       commPerPc,
-      otherRecPcs,
-      deductionPcs,
+      otherRecPcs: effectiveOtherRecPcs,
+      deductionPcs: effectiveDeductionPcs,
+      rawOtherRecPcs: otherRecPcs,
+      rawDeductionPcs: deductionPcs,
       contPct,
       headPct,
       carigerAmount,
@@ -980,33 +997,46 @@ class DatabaseService {
     };
 
     const idx = list.findIndex(i => i.id === id);
+    const pLow = record.period.toLowerCase();
+    const siblings = list.filter(s =>
+      s.id !== record.id &&
+      (s.period || "").trim().toLowerCase() === pLow &&
+      (s.style_code || "").trim().toUpperCase() === record.style_code &&
+      (s.category || "SHIRT").trim().toUpperCase() === record.category
+    );
+
+    if (idx === -1 && siblings.length > 0) {
+      if (!entry._syncOtherRecToSiblings && record.other_rec_pcs === 0) {
+        record.other_rec_pcs = Math.max(0, ...siblings.map(s => parseInt(s.other_rec_pcs, 10) || 0));
+      }
+      if (!entry._syncDeductionToSiblings && record.deduction_pcs === 0) {
+        record.deduction_pcs = Math.max(0, ...siblings.map(s => parseInt(s.deduction_pcs, 10) || 0));
+      }
+    }
+
     if (idx >= 0) {
       list[idx] = { ...list[idx], ...record };
     } else {
       list.push(record);
     }
 
-    // If Deduction or Cutting changed on a shared style, keep all sibling contractor rows of same (period+style+category) in sync
-    const pLow = record.period.toLowerCase();
+    // If Other/Prev Rec, Deduction or Cutting changed on a shared style, keep all sibling contractor rows of same (period+style+category) in sync
     const siblingUpdates = [];
-    list.forEach(s => {
-      if (
-        s.id !== record.id &&
-        (s.period || "").trim().toLowerCase() === pLow &&
-        (s.style_code || "").trim().toUpperCase() === record.style_code &&
-        (s.category || "SHIRT").trim().toUpperCase() === record.category
-      ) {
-        let changed = false;
-        if (entry._syncDeductionToSiblings && s.deduction_pcs !== record.deduction_pcs) {
-          s.deduction_pcs = record.deduction_pcs;
-          changed = true;
-        }
-        if (record.cutting_qty > 0 && s.cutting_qty !== record.cutting_qty) {
-          s.cutting_qty = record.cutting_qty;
-          changed = true;
-        }
-        if (changed) siblingUpdates.push(s);
+    siblings.forEach(s => {
+      let changed = false;
+      if (entry._syncOtherRecToSiblings && s.other_rec_pcs !== record.other_rec_pcs) {
+        s.other_rec_pcs = record.other_rec_pcs;
+        changed = true;
       }
+      if (entry._syncDeductionToSiblings && s.deduction_pcs !== record.deduction_pcs) {
+        s.deduction_pcs = record.deduction_pcs;
+        changed = true;
+      }
+      if (record.cutting_qty > 0 && s.cutting_qty !== record.cutting_qty) {
+        s.cutting_qty = record.cutting_qty;
+        changed = true;
+      }
+      if (changed) siblingUpdates.push(s);
     });
 
     this._setCached(DB_KEYS.CONTRACTOR_PAY_SPLITS, list);
@@ -1030,7 +1060,7 @@ class DatabaseService {
     return true;
   }
 
-  async saveStyleContractorSplits(period, styleCode, category, cuttingQty, paymentSheetId, splitRows, styleDeductionPcs = null) {
+  async saveStyleContractorSplits(period, styleCode, category, cuttingQty, paymentSheetId, splitRows, styleDeductionPcs = null, styleOtherRecPcs = null) {
     this._bumpMutationVersion();
     const cleanPeriod = (period || "").trim();
     const cleanStyle = (styleCode || "").trim().toUpperCase();
@@ -1039,6 +1069,8 @@ class DatabaseService {
     const payId = parseInt(paymentSheetId, 10) || 0;
     const hasSharedDed = styleDeductionPcs !== null && styleDeductionPcs !== undefined;
     const sharedDedVal = hasSharedDed ? Math.max(0, parseInt(styleDeductionPcs, 10) || 0) : null;
+    const hasSharedOther = styleOtherRecPcs !== null && styleOtherRecPcs !== undefined;
+    const sharedOtherVal = hasSharedOther ? Math.max(0, parseInt(styleOtherRecPcs, 10) || 0) : null;
 
     let all = this.getContractorPaySplits();
     const toRemoveIds = all
@@ -1072,7 +1104,7 @@ class DatabaseService {
         karigar_rate: Number(r.karigar_rate) || 0,
         contractor_comm_pct: contPct,
         head_comm_pct: headPct,
-        other_rec_pcs: parseInt(r.other_rec_pcs, 10) || 0,
+        other_rec_pcs: hasSharedOther ? sharedOtherVal : (parseInt(r.other_rec_pcs, 10) || 0),
         deduction_pcs: hasSharedDed ? sharedDedVal : (parseInt(r.deduction_pcs, 10) || 0),
         remarks: (r.remarks || "").trim(),
         sort_order: r.sort_order != null ? parseInt(r.sort_order, 10) : (++maxOrder)
@@ -1185,6 +1217,7 @@ class DatabaseService {
       const isMulti = resolvedConts.length > 1 || /^\d+\s*contractors?$/i.test(rawCont) || /^joint/i.test(rawCont);
 
       if (!isMulti && resolvedConts.length === 1) {
+        const commSetting = this.getContractorPeriodCommSetting(cleanPeriod, resolvedConts[0]);
         const rec = {
           id: `cps_${Date.now()}_${added}_${Math.random().toString(36).slice(2, 6)}`,
           period: cleanPeriod,
@@ -1196,8 +1229,8 @@ class DatabaseService {
           pcs_qty: prodQty,
           contractor_rate: contractorRate,
           karigar_rate: karigarRate,
-          contractor_comm_pct: 60,
-          head_comm_pct: 40,
+          contractor_comm_pct: commSetting.contractor_comm_pct,
+          head_comm_pct: commSetting.head_comm_pct,
           other_rec_pcs: 0,
           deduction_pcs: dedQty,
           remarks: (p.remarks_1 || p.remarks || "").trim(),
@@ -1315,6 +1348,10 @@ class DatabaseService {
     const advancesRemoved = advances.length - keepAdvances.length;
     this._setCached(DB_KEYS.CONTRACTOR_ADVANCES, keepAdvances);
 
+    const commSettings = this.getContractorCommSettings();
+    const keepSettings = commSettings.filter(s => String(s.period || "").trim().toLowerCase() !== target);
+    this._setCached(DB_KEYS.CONTRACTOR_COMM_SETTINGS, keepSettings);
+
     const cfg = this.getConfig();
     if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
       await this.executeNeonQuery(
@@ -1325,8 +1362,161 @@ class DatabaseService {
         "DELETE FROM contractor_advances WHERE TRIM(LOWER(period)) = TRIM(LOWER($1));",
         [period]
       ).catch(() => null);
+      await this.executeNeonQuery(
+        "DELETE FROM contractor_period_comm_settings WHERE TRIM(LOWER(period)) = TRIM(LOWER($1));",
+        [period]
+      ).catch(() => null);
     }
     return { splitsRemoved, advancesRemoved };
+  }
+
+  getContractorCommSettings(period = null) {
+    const data = this._memCache[DB_KEYS.CONTRACTOR_COMM_SETTINGS] || [];
+    const list = Array.isArray(data) ? data.slice() : [];
+    if (period && period !== "all") {
+      const pLow = String(period).trim().toLowerCase();
+      return list.filter(s => (s.period || "").trim().toLowerCase() === pLow);
+    }
+    return list;
+  }
+
+  getContractorPeriodCommSetting(period, contractorName) {
+    const cleanPeriod = String(period || "").trim();
+    const cleanCont = _formatProperCase(String(contractorName || "").trim());
+    if (!cleanPeriod || cleanPeriod === "all" || !cleanCont || cleanCont.toLowerCase() === "all") {
+      return { contractor_comm_pct: 60, head_comm_pct: 40, isExplicit: false, isMixed: false };
+    }
+    const pLow = cleanPeriod.toLowerCase();
+    const cLow = cleanCont.toLowerCase();
+
+    const saved = this.getContractorCommSettings().find(s =>
+      (s.period || "").trim().toLowerCase() === pLow &&
+      (s.contractor_name || "").trim().toLowerCase() === cLow
+    );
+
+    const rows = this.getContractorPaySplits(cleanPeriod, cleanCont);
+    let isMixed = false;
+    let firstContPct = null;
+    let firstHeadPct = null;
+    if (rows.length > 0) {
+      const seenPairs = new Set();
+      rows.forEach(r => {
+        const cP = r.contractor_comm_pct != null && !isNaN(Number(r.contractor_comm_pct)) ? Number(r.contractor_comm_pct) : 60;
+        const hP = r.head_comm_pct != null && !isNaN(Number(r.head_comm_pct)) ? Number(r.head_comm_pct) : Number((100 - cP).toFixed(2));
+        if (firstContPct === null) {
+          firstContPct = cP;
+          firstHeadPct = hP;
+        }
+        seenPairs.add(`${cP}__${hP}`);
+      });
+      isMixed = seenPairs.size > 1;
+    }
+
+    if (saved) {
+      const cP = saved.contractor_comm_pct != null && !isNaN(Number(saved.contractor_comm_pct)) ? Number(saved.contractor_comm_pct) : 60;
+      const hP = saved.head_comm_pct != null && !isNaN(Number(saved.head_comm_pct)) ? Number(saved.head_comm_pct) : Number((100 - cP).toFixed(2));
+      return { contractor_comm_pct: cP, head_comm_pct: hP, isExplicit: true, isMixed };
+    }
+
+    if (firstContPct !== null) {
+      return { contractor_comm_pct: firstContPct, head_comm_pct: firstHeadPct, isExplicit: false, isMixed };
+    }
+
+    return { contractor_comm_pct: 60, head_comm_pct: 40, isExplicit: false, isMixed: false };
+  }
+
+  async pushContractorCommSettingToNeonAsync(record) {
+    const cfg = this.getConfig();
+    if (!cfg.neonConnectionString && !cfg.neonEndpointUrl) return;
+    await this.ensureNeonContractorWagesTables();
+    await this.executeNeonQuery(
+      `INSERT INTO contractor_period_comm_settings (id, period, contractor_name, contractor_comm_pct, head_comm_pct, updated_at)
+       VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+       ON CONFLICT (id) DO UPDATE SET
+         period = EXCLUDED.period,
+         contractor_name = EXCLUDED.contractor_name,
+         contractor_comm_pct = EXCLUDED.contractor_comm_pct,
+         head_comm_pct = EXCLUDED.head_comm_pct,
+         updated_at = CURRENT_TIMESTAMP;`,
+      [
+        record.id,
+        record.period || "",
+        _formatProperCase((record.contractor_name || "").trim()),
+        Number(record.contractor_comm_pct),
+        Number(record.head_comm_pct)
+      ]
+    );
+  }
+
+  async setContractorPeriodCommSetting(period, contractorName, contractorCommPct, headCommPct = null) {
+    const cleanPeriod = String(period || "").trim();
+    const cleanCont = _formatProperCase(String(contractorName || "").trim());
+    if (!cleanPeriod || cleanPeriod === "all" || !cleanCont || cleanCont.toLowerCase() === "all") {
+      return null;
+    }
+
+    this._bumpMutationVersion();
+    const rawCont = Number(contractorCommPct);
+    const contPct = Math.min(100, Math.max(0, Number((!isNaN(rawCont) ? rawCont : 60).toFixed(2))));
+    const rawHead = headCommPct != null && headCommPct !== "" ? Number(headCommPct) : NaN;
+    const headPct = !isNaN(rawHead)
+      ? Math.min(100, Math.max(0, Number(rawHead.toFixed(2))))
+      : Number((100 - contPct).toFixed(2));
+
+    const slug = `${cleanPeriod}__${cleanCont}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const settingId = `ccomm_${slug}`;
+    const settingRecord = {
+      id: settingId,
+      period: cleanPeriod,
+      contractor_name: cleanCont,
+      contractor_comm_pct: contPct,
+      head_comm_pct: headPct
+    };
+
+    const settingsList = this.getContractorCommSettings();
+    const pLow = cleanPeriod.toLowerCase();
+    const cLow = cleanCont.toLowerCase();
+    const sIdx = settingsList.findIndex(s =>
+      s.id === settingId ||
+      ((s.period || "").trim().toLowerCase() === pLow && (s.contractor_name || "").trim().toLowerCase() === cLow)
+    );
+    if (sIdx >= 0) settingsList[sIdx] = { ...settingsList[sIdx], ...settingRecord };
+    else settingsList.push(settingRecord);
+    this._setCached(DB_KEYS.CONTRACTOR_COMM_SETTINGS, settingsList);
+
+    // Apply immediately to every row of this contractor in this selected time period
+    const allSplits = this.getContractorPaySplits();
+    let updatedRows = 0;
+    allSplits.forEach(r => {
+      if (
+        (r.period || "").trim().toLowerCase() === pLow &&
+        (r.contractor_name || "").trim().toLowerCase() === cLow
+      ) {
+        r.contractor_comm_pct = contPct;
+        r.head_comm_pct = headPct;
+        updatedRows++;
+      }
+    });
+    this._setCached(DB_KEYS.CONTRACTOR_PAY_SPLITS, allSplits);
+
+    const cfg = this.getConfig();
+    if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
+      try {
+        await this.ensureNeonContractorWagesTables();
+        await this.pushContractorCommSettingToNeonAsync(settingRecord);
+        await this.executeNeonQuery(
+          `UPDATE contractor_pay_splits
+           SET contractor_comm_pct = $1, head_comm_pct = $2, updated_at = CURRENT_TIMESTAMP
+           WHERE TRIM(LOWER(period)) = TRIM(LOWER($3))
+             AND TRIM(LOWER(contractor_name)) = TRIM(LOWER($4));`,
+          [contPct, headPct, cleanPeriod, cleanCont]
+        );
+      } catch (err) {
+        console.warn("Neon contractor comm setting push error:", err);
+      }
+    }
+
+    return { setting: settingRecord, updatedRows };
   }
 
   async setContractorInlineAdvance(period, contractorName, targetNetAdvanceAmount) {
@@ -1373,6 +1563,9 @@ class DatabaseService {
     let totalCommissionRaw = 0;
     let totalContCommExact = 0;
     let totalHeadCommExact = 0;
+    const pctPairs = new Set();
+    let sampleContPct = null;
+    let sampleHeadPct = null;
 
     rows.forEach(r => {
       const m = this.computeContractorPayRowMetrics(r);
@@ -1381,7 +1574,22 @@ class DatabaseService {
       totalCommissionRaw += m.commissionTotalRaw;
       totalContCommExact += m.commissionTotalRaw * (m.contPct / 100);
       totalHeadCommExact += m.commissionTotalRaw * (m.headPct / 100);
+      pctPairs.add(`${m.contPct}__${m.headPct}`);
+      if (sampleContPct === null) {
+        sampleContPct = m.contPct;
+        sampleHeadPct = m.headPct;
+      }
     });
+
+    if (rows.length === 0 && contractorName && contractorName !== "all") {
+      const setting = this.getContractorPeriodCommSetting(period, contractorName);
+      sampleContPct = setting.contractor_comm_pct;
+      sampleHeadPct = setting.head_comm_pct;
+    }
+
+    const isMixedPct = pctPairs.size > 1;
+    const contPct = isMixedPct ? null : (sampleContPct !== null ? sampleContPct : 60);
+    const headPct = isMixedPct ? null : (sampleHeadPct !== null ? sampleHeadPct : 40);
 
     const totalCommission = Math.round(totalCommissionRaw);
     const contractorComm60 = Math.round(totalContCommExact);
@@ -1411,7 +1619,10 @@ class DatabaseService {
       advanceGiven,
       advanceReturned,
       extraDeduction,
-      netPayable
+      netPayable,
+      contPct,
+      headPct,
+      isMixedPct
     };
   }
 
@@ -1435,7 +1646,10 @@ class DatabaseService {
           totalHeadCommExact: 0,
           advanceGiven: 0,
           advanceReturned: 0,
-          extraDeduction: 0
+          extraDeduction: 0,
+          pctPairs: new Set(),
+          sampleContPct: null,
+          sampleHeadPct: null
         });
       }
       return map.get(key);
@@ -1451,6 +1665,11 @@ class DatabaseService {
       bucket.totalCommissionRaw += m.commissionTotalRaw;
       bucket.totalContCommExact += m.commissionTotalRaw * (m.contPct / 100);
       bucket.totalHeadCommExact += m.commissionTotalRaw * (m.headPct / 100);
+      bucket.pctPairs.add(`${m.contPct}__${m.headPct}`);
+      if (bucket.sampleContPct === null) {
+        bucket.sampleContPct = m.contPct;
+        bucket.sampleHeadPct = m.headPct;
+      }
     });
 
     advs.forEach(a => {
@@ -1468,13 +1687,29 @@ class DatabaseService {
       const headComm40 = Math.round(b.totalHeadCommExact);
       const carigerPlus60 = b.totalCarigerAmount + contractorComm60;
       const netPayable = carigerPlus60 - b.advanceGiven - b.extraDeduction + b.advanceReturned;
+      const setting = this.getContractorPeriodCommSetting(period, b.contractor_name);
+      const isMixedPct = b.pctPairs.size > 1;
+      const contPct = isMixedPct ? setting.contractor_comm_pct : (b.sampleContPct !== null ? b.sampleContPct : setting.contractor_comm_pct);
+      const headPct = isMixedPct ? setting.head_comm_pct : (b.sampleHeadPct !== null ? b.sampleHeadPct : setting.head_comm_pct);
       return {
-        ...b,
+        contractor_name: b.contractor_name,
+        stylesCount: b.stylesCount,
+        totalPcs: b.totalPcs,
+        totalCarigerAmount: b.totalCarigerAmount,
+        totalCommissionRaw: b.totalCommissionRaw,
+        totalContCommExact: b.totalContCommExact,
+        totalHeadCommExact: b.totalHeadCommExact,
+        advanceGiven: b.advanceGiven,
+        advanceReturned: b.advanceReturned,
+        extraDeduction: b.extraDeduction,
         totalCommission,
         contractorComm60,
         headComm40,
         carigerPlus60,
-        netPayable
+        netPayable,
+        contPct,
+        headPct,
+        isMixedPct
       };
     }).sort((a, b) => b.carigerPlus60 - a.carigerPlus60);
   }
@@ -5567,34 +5802,99 @@ class DatabaseService {
     this._bumpMutationVersion();
     const list = this.getPaymentSheets();
     const newId = list.length > 0 ? Math.max(...list.map(i => i.id || 0)) + 1 : 1;
-    const maxSr = list.length > 0 ? Math.max(...list.map(i => parseInt(i.sr_no, 10) || 0)) : 0;
+    const periodVal = (item.period && String(item.period).trim()) ? String(item.period).trim() : "11-SEP-2026 TO 25-SEP-2026";
+    const pLow = periodVal.toLowerCase();
 
-    const computed = this.computePaymentBalances(item);
+    // Sort current period rows in exact display order to place new row at exact requested position
+    const periodEntries = list
+      .filter(p => (p.period || "").trim().toLowerCase() === pLow)
+      .sort((a, b) =>
+        ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+        ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+      );
+
+    const afterEntryId = item._afterEntryId ? parseInt(item._afterEntryId, 10) : 0;
+    const insertAfterContractor = (item._insertAfterContractor || "").trim().toLowerCase();
+    const hasTargetSr = item._insertTargetSrNo != null && !isNaN(parseInt(item._insertTargetSrNo, 10));
+    const usePositionInsert = Boolean(afterEntryId || insertAfterContractor || hasTargetSr || item._shiftSubsequentSr);
+
+    let insertIdx = periodEntries.length;
+    if (afterEntryId > 0) {
+      const pos = periodEntries.findIndex(p => Number(p.id) === afterEntryId);
+      if (pos >= 0) insertIdx = pos + 1;
+    } else if (insertAfterContractor) {
+      let lastIdx = -1;
+      for (let i = 0; i < periodEntries.length; i++) {
+        if ((periodEntries[i].contractor_name || "").trim().toLowerCase() === insertAfterContractor) {
+          lastIdx = i;
+        }
+      }
+      if (lastIdx >= 0) {
+        insertIdx = lastIdx + 1;
+      } else {
+        // Fallback: check joint entries containing this contractor name
+        for (let i = 0; i < periodEntries.length; i++) {
+          const cText = (periodEntries[i].contractor_name || "").trim().toLowerCase();
+          if (cText.split(/[/,&+]+/).map(t => t.trim()).includes(insertAfterContractor)) {
+            lastIdx = i;
+          }
+        }
+        if (lastIdx >= 0) insertIdx = lastIdx + 1;
+      }
+    } else if (hasTargetSr) {
+      const desiredSr = Math.max(1, parseInt(item._insertTargetSrNo, 10) || (periodEntries.length + 1));
+      insertIdx = Math.max(0, Math.min(periodEntries.length, desiredSr - 1));
+    } else if (item.sr_no && parseInt(item.sr_no, 10) > 0 && parseInt(item.sr_no, 10) <= periodEntries.length) {
+      insertIdx = Math.max(0, Math.min(periodEntries.length, parseInt(item.sr_no, 10) - 1));
+    }
+
+    const cleanItem = { ...item };
+    delete cleanItem._afterEntryId;
+    delete cleanItem._insertAfterContractor;
+    delete cleanItem._insertTargetSrNo;
+    delete cleanItem._shiftSubsequentSr;
+
+    const computed = this.computePaymentBalances(cleanItem);
+    const maxPeriodSr = periodEntries.length > 0 ? Math.max(...periodEntries.map(i => parseInt(i.sr_no, 10) || 0)) : 0;
 
     const record = {
       id: newId,
-      sr_no: item.sr_no ? parseInt(item.sr_no, 10) : maxSr + 1,
-      period: (item.period && String(item.period).trim()) ? String(item.period).trim() : "11-SEP-2026 TO 25-SEP-2026",
-      style_code: (item.style_code || "").trim(),
-      working: (item.working || item.category || "SHIRT").trim(),
-      category: (item.category || item.working || "SHIRT").trim(),
-      ship: (item.ship || "").trim(),
-      contractor_name: (item.contractor_name || "").trim(),
-      payment_channel: item.payment_channel || "stock_direct", // 'dorie', 'floor_transfer', 'stock_direct'
-      target_floor: (item.target_floor || "").trim(),
-      floor_challan_no: (item.floor_challan_no || "").trim(),
-      floor_received_by: (item.floor_received_by || "").trim(),
-      submission_date: item.submission_date || "",
-      cutoff_date: item.cutoff_date || "",
-      image_data: item.image_data || "",
-      remarks: item.remarks_1 || item.remarks || "",
-      remarks_1: item.remarks_1 || item.remarks || "",
-      remarks_2: item.remarks_2 || item.status_remarks || "",
-      is_flagged: Boolean(item.is_flagged),
-      payment_history: Array.isArray(item.payment_history) ? item.payment_history : [],
+      sr_no: usePositionInsert ? (insertIdx + 1) : (cleanItem.sr_no ? parseInt(cleanItem.sr_no, 10) : (maxPeriodSr + 1)),
+      period: periodVal,
+      style_code: (cleanItem.style_code || "").trim(),
+      working: (cleanItem.working || cleanItem.category || "SHIRT").trim(),
+      category: (cleanItem.category || cleanItem.working || "SHIRT").trim(),
+      ship: (cleanItem.ship || "").trim(),
+      contractor_name: (cleanItem.contractor_name || "").trim(),
+      payment_channel: cleanItem.payment_channel || "stock_direct", // 'dorie', 'floor_transfer', 'stock_direct'
+      target_floor: (cleanItem.target_floor || "").trim(),
+      floor_challan_no: (cleanItem.floor_challan_no || "").trim(),
+      floor_received_by: (cleanItem.floor_received_by || "").trim(),
+      submission_date: cleanItem.submission_date || "",
+      cutoff_date: cleanItem.cutoff_date || "",
+      image_data: cleanItem.image_data || "",
+      remarks: cleanItem.remarks_1 || cleanItem.remarks || "",
+      remarks_1: cleanItem.remarks_1 || cleanItem.remarks || "",
+      remarks_2: cleanItem.remarks_2 || cleanItem.status_remarks || "",
+      is_flagged: Boolean(cleanItem.is_flagged),
+      payment_history: Array.isArray(cleanItem.payment_history) ? cleanItem.payment_history : [],
       created_at: new Date().toISOString(),
       ...computed
     };
+
+    const changedExisting = [];
+    if (usePositionInsert) {
+      periodEntries.splice(insertIdx, 0, record);
+      periodEntries.forEach((p, idx) => {
+        const nextSr = idx + 1;
+        if (p.id === record.id) {
+          p.sr_no = nextSr;
+        } else if (Number(p.sr_no) !== nextSr) {
+          p.sr_no = nextSr;
+          changedExisting.push({ id: Number(p.id), sr_no: nextSr });
+        }
+      });
+    }
 
     list.unshift(record);
     this.savePaymentSheets(list);
@@ -5608,6 +5908,22 @@ class DatabaseService {
     if (cfg.neonConnectionString || cfg.neonEndpointUrl) {
       try {
         await this.syncPaymentSheetToNeon(record);
+        if (changedExisting.length > 0) {
+          const valsSql = [];
+          const params = [];
+          changedExisting.forEach((row, idx) => {
+            const base = idx * 2;
+            valsSql.push(`($${base + 1}::int, $${base + 2}::int)`);
+            params.push(row.id, row.sr_no);
+          });
+          await this.executeNeonQuery(
+            `UPDATE payment_sheet AS ps
+             SET sr_no = v.sr_no, updated_at = CURRENT_TIMESTAMP
+             FROM (VALUES ${valsSql.join(", ")}) AS v(id, sr_no)
+             WHERE ps.id = v.id;`,
+            params
+          );
+        }
       } catch (err) {
         console.warn("Neon payment_sheet push error:", err);
       }
@@ -6922,6 +7238,10 @@ class DatabaseService {
       for (const adv of contAdvances) {
         await this.pushContractorAdvanceToNeonAsync(adv).catch(() => null);
       }
+      const commSettings = this.getContractorCommSettings();
+      for (const cs of commSettings) {
+        await this.pushContractorCommSettingToNeonAsync(cs).catch(() => null);
+      }
 
       const cfg = this.getConfig();
       cfg.lastSyncTime = new Date().toISOString();
@@ -6961,7 +7281,8 @@ class DatabaseService {
         finalStyleRes,
         dsRes,
         paySplitsRes,
-        contAdvancesRes
+        contAdvancesRes,
+        commSettingsRes
       ] = await Promise.all([
         this.executeNeonQuery("SELECT * FROM master_inventory ORDER BY sr_no DESC;").catch(e => { console.warn("Neon master fetch:", e); return null; }),
         this.executeNeonQuery("SELECT * FROM contractors ORDER BY name ASC;").catch(e => { console.warn("Neon cont fetch:", e); return null; }),
@@ -6976,7 +7297,8 @@ class DatabaseService {
         this.executeNeonQuery("SELECT * FROM final_style_report WHERE report_date = $1::date ORDER BY serial_no ASC;", [currentReportDate]).catch(() => null),
         this.executeNeonQuery("SELECT * FROM designer_samples ORDER BY id DESC;").catch(() => null),
         this.executeNeonQuery("SELECT * FROM contractor_pay_splits ORDER BY sort_order ASC, id ASC;").catch(() => null),
-        this.executeNeonQuery("SELECT * FROM contractor_advances ORDER BY entry_date DESC, id DESC;").catch(() => null)
+        this.executeNeonQuery("SELECT * FROM contractor_advances ORDER BY entry_date DESC, id DESC;").catch(() => null),
+        this.executeNeonQuery("SELECT * FROM contractor_period_comm_settings ORDER BY updated_at DESC;").catch(() => null)
       ]);
 
       // Sync race condition protection: if user deleted or edited records locally while query was in-flight, abort write
@@ -6999,6 +7321,7 @@ class DatabaseService {
       const rawDsRows = dsRes?.rows || (Array.isArray(dsRes) ? dsRes : null);
       const rawPaySplitsRows = paySplitsRes?.rows || (Array.isArray(paySplitsRes) ? paySplitsRes : null);
       const rawContAdvancesRows = contAdvancesRes?.rows || (Array.isArray(contAdvancesRes) ? contAdvancesRes : null);
+      const rawCommSettingsRows = commSettingsRes?.rows || (Array.isArray(commSettingsRes) ? commSettingsRes : null);
 
       // 1. Contractors
       let cleanContRows = [];
@@ -7289,6 +7612,17 @@ class DatabaseService {
           notes: (a.notes || '').trim()
         }));
         this._setCached(DB_KEYS.CONTRACTOR_ADVANCES, advRows);
+      }
+
+      if (Array.isArray(rawCommSettingsRows)) {
+        const csRows = rawCommSettingsRows.map(cs => ({
+          id: String(cs.id),
+          period: (cs.period || '').trim(),
+          contractor_name: _formatProperCase((cs.contractor_name || '').trim()),
+          contractor_comm_pct: cs.contractor_comm_pct != null && !isNaN(Number(cs.contractor_comm_pct)) ? Number(cs.contractor_comm_pct) : 60,
+          head_comm_pct: cs.head_comm_pct != null && !isNaN(Number(cs.head_comm_pct)) ? Number(cs.head_comm_pct) : 40
+        }));
+        this._setCached(DB_KEYS.CONTRACTOR_COMM_SETTINGS, csRows);
       }
 
       // Rebuild master aggregations silently without falsely bumping local mutation counters

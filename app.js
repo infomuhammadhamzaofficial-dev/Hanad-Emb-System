@@ -8018,10 +8018,20 @@ function initPaymentSheetView() {
     periodInput.addEventListener("input", debouncedRenderPayment);
     periodInput.addEventListener("change", () => renderPaymentSheet());
   }
-  [channelFilter, statusFilter, contractorFilter, periodSelect].forEach(el => {
+  [channelFilter, statusFilter, periodSelect].forEach(el => {
     if (el) {
       el.addEventListener("change", () => renderPaymentSheet());
     }
+  });
+  if (contractorFilter) {
+    contractorFilter.addEventListener("change", () => {
+      updateAddRowContractorBtnLabel();
+      renderPaymentSheet();
+    });
+  }
+  document.getElementById("btn-add-row-for-contractor")?.addEventListener("click", () => {
+    const selCont = (document.getElementById("filter-payment-contractor")?.value || "").trim();
+    openAddPaymentRowForContractor(null, selCont);
   });
 
   // Toggle View Mode (Excel View vs Detailed Cards View)
@@ -8750,6 +8760,15 @@ function populatePaymentContractorFilter() {
     contractors.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
 
   if (currentVal) filterSelect.value = currentVal;
+  updateAddRowContractorBtnLabel();
+}
+
+function updateAddRowContractorBtnLabel() {
+  const lbl = document.getElementById("btn-add-row-contractor-label");
+  const filterSelect = document.getElementById("filter-payment-contractor");
+  if (!lbl) return;
+  const val = (filterSelect?.value || "").trim();
+  lbl.textContent = val ? `Add Row for ${val}` : "Add for Contractor";
 }
 
 // Populate Styles Datalist for fast autocomplete
@@ -9143,8 +9162,11 @@ function renderPaymentSheet() {
     return qMatch && cMatch && sMatch && contMatch;
   });
 
-  // Sort ascending by sr_no (1, 2, 3 ...) so row 1 always shows first
-  filtered.sort((a, b) => (parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0));
+  // Sort ascending by sr_no (1, 2, 3 ...) with deterministic id tie-breaker so row 1 always shows first
+  filtered.sort((a, b) =>
+    ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+    ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+  );
 
   // -------------------------------------------------------------
   // RENDER 1: EXCEL RATE APPROVAL TABLE
@@ -9214,6 +9236,15 @@ function renderPaymentSheet() {
           ? window.db.getContractorForStyle(styleCode, working)
           : null;
         const contName = item.contractor_name || (distAssigned ? distAssigned.contractor_name : "");
+        const nextItem = displayList[idx + 1];
+        const nextStyleCode = nextItem ? (nextItem.style_code || "") : "";
+        const nextWorking = nextItem ? (nextItem.working || nextItem.category || "SHIRT") : "";
+        const nextDist = (nextItem && !nextItem.contractor_name && window.db && typeof window.db.getContractorForStyle === "function")
+          ? window.db.getContractorForStyle(nextStyleCode, nextWorking)
+          : null;
+        const nextContName = nextItem ? (nextItem.contractor_name || (nextDist ? nextDist.contractor_name : "")) : "";
+        const isLastInContBlock = Boolean(contName.trim()) && contName.trim().toLowerCase() !== nextContName.trim().toLowerCase();
+        const isRowLocked = isPeriodLocked || window.db.isRateApprovalPeriodLocked(item.period);
         const rate = (item.rate_per_pc && Number(item.rate_per_pc) > 0) ? item.rate_per_pc : "";
         const cutQty = item.cut_qty != null ? item.cut_qty : (item.total_pcs || 0);
 
@@ -9266,7 +9297,10 @@ function renderPaymentSheet() {
               <strong>${escapeHtml(styleCode)}</strong>
             </td>
             <td style="text-align: center; vertical-align: middle; font-size: 0.775rem;">${escapeHtml(working)}</td>
-            <td style="text-align: center; vertical-align: middle; font-weight: 600;">${escapeHtml(contName)}</td>
+            <td style="text-align: center; vertical-align: middle; font-weight: 600; position: relative;">
+              <span>${escapeHtml(contName)}</span>
+              ${(canCreate && !isRowLocked && contName) ? `<button type="button" class="pay-inline-add-cont-btn ${isLastInContBlock ? 'is-group-end' : ''}" onclick="event.stopPropagation(); openAddPaymentRowForContractor(${item.id}, '${escapeHtml(contName).replace(/'/g, "\\'")}')" title="Yahan ${escapeHtml(contName)} ke liye nayi row add karein">+</button>` : ""}
+            </td>
             <td style="text-align: center; vertical-align: middle; font-family: var(--font-mono);">${rate ? rate : ''}</td>
             <td style="text-align: center; vertical-align: middle; font-family: var(--font-mono); font-weight: 700;">${cutQty.toLocaleString()}</td>
             <td style="text-align: center; vertical-align: middle; background: rgba(244, 63, 94, 0.04); padding: 2px 4px !important;">
@@ -9317,6 +9351,7 @@ function renderPaymentSheet() {
             </td>
             <td style="text-align: center; vertical-align: middle; white-space: nowrap; padding: 2px 4px !important;">
               <div style="display: flex; gap: 0.2rem; justify-content: center; align-items: center;">
+                ${(canCreate && !isRowLocked) ? `<button type="button" class="btn btn-secondary btn-icon" style="width: 22px; height: 22px; min-height: 22px; font-size: 0.72rem; padding: 0; color: #10b981; font-weight: 900;" onclick="openAddPaymentRowForContractor(${item.id}, '${escapeHtml(contName).replace(/'/g, "\\'")}')" title="Is row ke neeche ${escapeHtml(contName || 'contractor')} ki nayi row add karein">➕</button>` : ""}
                 <button type="button" class="btn btn-secondary btn-icon" style="width: 22px; height: 22px; min-height: 22px; font-size: 0.72rem; padding: 0;" onclick="runSmartStyleAudit('${escapeHtml(styleCode)}', '${escapeHtml(working)}', true)" title="Smart Audit Check">🔍</button>
                 ${canEdit ? `<button type="button" class="btn btn-secondary btn-icon" style="width: 22px; height: 22px; min-height: 22px; font-size: 0.72rem; padding: 0;" onclick="openPaymentEntryModal(${item.id})" title="Edit Entry">✏️</button>` : ""}
                 ${canDelete ? `<button type="button" class="btn btn-secondary btn-icon" style="width: 22px; height: 22px; min-height: 22px; font-size: 0.72rem; padding: 0; color: var(--accent-rose);" onclick="deletePaymentEntryAction(${item.id})" title="Delete Entry">🗑️</button>` : ""}
@@ -9500,6 +9535,19 @@ function initPaymentModalHandlers() {
   attachUppercaseInputHandler("payment-style-code");
   attachProperCaseInputHandler("payment-contractor");
 
+  const payContInp = document.getElementById("payment-contractor");
+  if (payContInp) {
+    payContInp.addEventListener("input", () => updatePaymentModalPlacementUI());
+    payContInp.addEventListener("change", () => updatePaymentModalPlacementUI());
+  }
+  const payInsertModeSel = document.getElementById("payment-insert-mode");
+  if (payInsertModeSel) {
+    payInsertModeSel.addEventListener("change", () => {
+      payInsertModeSel.dataset.userPicked = "1";
+      updatePaymentModalPlacementUI();
+    });
+  }
+
   // Live Rate Auto-calculation: Total Rate = Carigar Rate + Commission
   const carigarInput = document.getElementById("payment-carigar-rate");
   const commissionInput = document.getElementById("payment-commission");
@@ -9670,6 +9718,154 @@ function initPaymentModalHandlers() {
 // ====================================================================
 // MODAL CONTROLLER: OPEN, AUTO-FETCH & SAVE
 // ====================================================================
+function getSortedPaymentPeriodEntries(period) {
+  const all = (window.db && typeof window.db.getPaymentSheets === "function")
+    ? window.db.getPaymentSheets()
+    : [];
+  const pLow = (period || "").trim().toLowerCase();
+  return all
+    .filter(p => !pLow || pLow === "all" || (p.period || "").trim().toLowerCase() === pLow)
+    .sort((a, b) =>
+      ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+      ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+    );
+}
+
+function updatePaymentModalPlacementUI() {
+  const editId = String(document.getElementById("payment-entry-id")?.value ?? "").trim();
+  const modeGroup = document.getElementById("payment-insert-mode-group");
+  const bar = document.getElementById("payment-placement-bar");
+  const modeSel = document.getElementById("payment-insert-mode");
+  const srInp = document.getElementById("payment-sr");
+  const hintEl = document.getElementById("payment-placement-hint");
+  const periodInp = document.getElementById("payment-period-input");
+  const contInp = document.getElementById("payment-contractor");
+  const afterIdInp = document.getElementById("payment-after-entry-id");
+
+  if (!modeGroup || !modeSel || !srInp) return;
+
+  if (editId) {
+    modeGroup.style.display = "none";
+    if (bar) bar.style.display = "none";
+    srInp.readOnly = false;
+    return;
+  }
+
+  modeGroup.style.display = "block";
+  if (bar) bar.style.display = "flex";
+
+  const period = (periodInp?.value || "").trim();
+  const periodEntries = getSortedPaymentPeriodEntries(period);
+  const rawCont = (contInp?.value || "").trim();
+  const cleanCont = rawCont ? toProperCase(rawCont) : "";
+  const contLow = cleanCont.toLowerCase();
+
+  let contIndices = [];
+  if (contLow) {
+    periodEntries.forEach((p, idx) => {
+      if ((p.contractor_name || "").trim().toLowerCase() === contLow) {
+        contIndices.push(idx);
+      }
+    });
+    if (contIndices.length === 0) {
+      periodEntries.forEach((p, idx) => {
+        const parts = (p.contractor_name || "").trim().toLowerCase().split(/[/,&+]+/).map(t => t.trim());
+        if (parts.includes(contLow)) contIndices.push(idx);
+      });
+    }
+  }
+
+  const contCount = contIndices.length;
+  const contFirstSr = contCount > 0 ? (contIndices[0] + 1) : 0;
+  const contLastSr = contCount > 0 ? (contIndices[contCount - 1] + 1) : 0;
+  const afterContTargetSr = contCount > 0 ? (contLastSr + 1) : (periodEntries.length + 1);
+  const endTargetSr = periodEntries.length + 1;
+
+  const afterEntryId = parseInt(afterIdInp?.value, 10) || 0;
+  const anchorIdx = afterEntryId > 0 ? periodEntries.findIndex(p => Number(p.id) === afterEntryId) : -1;
+  const afterRowOpt = modeSel.querySelector('option[value="after_row"]');
+  const afterContOpt = modeSel.querySelector('option[value="after_contractor"]');
+  const endOpt = modeSel.querySelector('option[value="end"]');
+
+  if (anchorIdx >= 0 && afterRowOpt) {
+    const anchorRow = periodEntries[anchorIdx];
+    const anchorSr = anchorIdx + 1;
+    const targetSr = anchorIdx + 2;
+    afterRowOpt.style.display = "";
+    afterRowOpt.textContent = `📌 Below Row #${anchorSr} (${anchorRow.style_code || "Style"} → S.NO ${targetSr})`;
+  } else if (afterRowOpt) {
+    afterRowOpt.style.display = "none";
+    if (modeSel.value === "after_row") modeSel.value = "after_contractor";
+  }
+
+  if (afterContOpt) {
+    afterContOpt.textContent = contCount > 0
+      ? `📍 After ${cleanCont}'s Styles (S.NO ${afterContTargetSr})`
+      : (cleanCont ? `📍 ${cleanCont} (New — S.NO ${endTargetSr})` : `📍 After Contractor's Styles`);
+  }
+  if (endOpt) {
+    endOpt.textContent = `⬇️ End of Sheet (S.NO ${endTargetSr})`;
+  }
+
+  if (modeSel.dataset.userPicked !== "1") {
+    if (anchorIdx >= 0) {
+      modeSel.value = "after_row";
+    } else if (contCount > 0 || modeSel.dataset.preferContractor === "1") {
+      modeSel.value = "after_contractor";
+    } else {
+      modeSel.value = "end";
+    }
+  }
+
+  const mode = modeSel.value;
+  if (mode === "after_row" && anchorIdx >= 0) {
+    const anchorRow = periodEntries[anchorIdx];
+    const targetSr = anchorIdx + 2;
+    srInp.value = targetSr;
+    srInp.readOnly = true;
+    if (hintEl) {
+      hintEl.textContent = `📌 Row #${anchorIdx + 1} (${anchorRow.style_code || ""}) ke bilkul neeche S.NO ${targetSr} par nayi row add hogi.`;
+    }
+  } else if (mode === "after_contractor") {
+    srInp.value = afterContTargetSr;
+    srInp.readOnly = true;
+    if (hintEl) {
+      if (contCount > 0) {
+        hintEl.textContent = `📍 ${cleanCont} ke ${contCount} styles (S.NO ${contFirstSr}–${contLastSr}) ke baad S.NO ${afterContTargetSr} par add hogi!`;
+      } else if (cleanCont) {
+        hintEl.textContent = `ℹ️ Is period mein ${cleanCont} ki pehli row S.NO ${endTargetSr} par add hogi.`;
+      } else {
+        hintEl.textContent = `ℹ️ Contractor name likhain — nayi row uske styles ke paas add ho jayegi.`;
+      }
+    }
+  } else if (mode === "custom") {
+    srInp.readOnly = false;
+    if (!srInp.value || parseInt(srInp.value, 10) <= 0) srInp.value = endTargetSr;
+    if (hintEl) {
+      hintEl.textContent = `🔢 Custom S.NO ${srInp.value} par insert hogi (baaki rows neeche shift hongi).`;
+    }
+  } else {
+    srInp.value = endTargetSr;
+    srInp.readOnly = true;
+    if (hintEl) {
+      hintEl.textContent = `⬇️ Sheet ke bilkul aakhir (S.NO ${endTargetSr}) par add hogi.`;
+    }
+  }
+}
+
+function openAddPaymentRowForContractor(afterEntryId = null, contractorName = "") {
+  const filterCont = (document.getElementById("filter-payment-contractor")?.value || "").trim();
+  const targetCont = (contractorName || filterCont || "").trim();
+  openPaymentEntryModal(null, {
+    afterEntryId: afterEntryId || "",
+    contractor_name: targetCont,
+    insertMode: afterEntryId ? "after_row" : "after_contractor",
+    preferContractor: true,
+    keepContractor: Boolean(targetCont)
+  });
+}
+window.openAddPaymentRowForContractor = openAddPaymentRowForContractor;
+
 function openPaymentEntryModal(id = null, prefillData = null) {
   if (id && !window.db.canUserPerformAction("can_edit")) {
     showToast("Permission Denied: You do not have permission to edit records.", "error");
@@ -9702,6 +9898,15 @@ function openPaymentEntryModal(id = null, prefillData = null) {
     }
     if (idInp) idInp.value = item.id;
     if (title) title.textContent = `Edit Rate Approval Entry - Style ${item.style_code}`;
+    const afterIdInp = document.getElementById("payment-after-entry-id");
+    if (afterIdInp) afterIdInp.value = "";
+    const modeSel = document.getElementById("payment-insert-mode");
+    if (modeSel) {
+      modeSel.dataset.userPicked = "";
+      modeSel.dataset.preferContractor = "";
+    }
+    const keepChk = document.getElementById("payment-keep-contractor");
+    if (keepChk) keepChk.checked = false;
 
     document.getElementById("payment-style-code").value = item.style_code || "";
     document.getElementById("payment-category").value = (item.working || item.category || "SHIRT").toUpperCase();
@@ -9754,6 +9959,7 @@ function openPaymentEntryModal(id = null, prefillData = null) {
     }
 
     handlePaymentStyleAutoFetch();
+    updatePaymentModalPlacementUI();
   } else {
     const activePeriodCheck = getActiveRateApprovalPeriod();
     if (activePeriodCheck && activePeriodCheck !== "all" && window.db.isRateApprovalPeriodLocked(activePeriodCheck)) {
@@ -9797,13 +10003,43 @@ function openPaymentEntryModal(id = null, prefillData = null) {
       if (prefillData.prod_pcs != null) document.getElementById("payment-prod-pcs").value = prefillData.prod_pcs;
     }
 
+    const activeFilterCont = (document.getElementById("filter-payment-contractor")?.value || "").trim();
+    const contInpEl = document.getElementById("payment-contractor");
+    if (contInpEl && !contInpEl.value && activeFilterCont) {
+      contInpEl.value = activeFilterCont;
+    }
+
+    const afterIdInp = document.getElementById("payment-after-entry-id");
+    if (afterIdInp) afterIdInp.value = prefillData?.afterEntryId ? String(prefillData.afterEntryId) : "";
+
+    const modeSel = document.getElementById("payment-insert-mode");
+    if (modeSel) {
+      modeSel.dataset.userPicked = "";
+      modeSel.dataset.preferContractor = (prefillData?.preferContractor || activeFilterCont) ? "1" : "";
+      if (prefillData?.insertMode) modeSel.value = prefillData.insertMode;
+    }
+    const keepChk = document.getElementById("payment-keep-contractor");
+    if (keepChk) {
+      keepChk.checked = Boolean(prefillData?.keepContractor);
+    }
+
     togglePaymentFloorFields("stock_direct");
     handlePaymentStyleAutoFetch();
+    updatePaymentModalPlacementUI();
   }
 
   openModal("modal-payment-entry");
-  // Default focus: Style Code input
-  setTimeout(() => { document.getElementById("payment-style-code")?.focus(); }, 80);
+  // Default focus: Contractor if opened via Add for Contractor without contractor, else Style Code
+  setTimeout(() => {
+    const contEl = document.getElementById("payment-contractor");
+    const styleEl = document.getElementById("payment-style-code");
+    const modeSel = document.getElementById("payment-insert-mode");
+    if (!id && modeSel?.dataset.preferContractor === "1" && contEl && !contEl.value.trim()) {
+      contEl.focus();
+    } else {
+      styleEl?.focus();
+    }
+  }, 80);
 }
 
 function handlePaymentStyleAutoFetch() {
@@ -9834,6 +10070,7 @@ function handlePaymentStyleAutoFetch() {
   const contInp = document.getElementById("payment-contractor");
   if (contInp && !contInp.value && assignedCont) {
     contInp.value = assignedCont;
+    updatePaymentModalPlacementUI();
   }
 
   // Pre-fill rate if empty
@@ -10010,8 +10247,23 @@ async function savePaymentEntryFromForm() {
       showToast(`✓ Rate approval entry for "${styleCode}" updated successfully!`);
       closeModal("modal-payment-entry");
     } else {
-      await window.db.addPaymentSheet(entryData);
-      showToast(`✓ New Rate approval entry for "${styleCode}" recorded successfully!`);
+      const insertMode = document.getElementById("payment-insert-mode")?.value || "end";
+      const afterEntryId = parseInt(document.getElementById("payment-after-entry-id")?.value, 10) || 0;
+      const keepContractor = Boolean(document.getElementById("payment-keep-contractor")?.checked);
+
+      if (insertMode === "after_row" && afterEntryId > 0) {
+        entryData._afterEntryId = afterEntryId;
+        entryData._shiftSubsequentSr = true;
+      } else if (insertMode === "after_contractor" && contractor) {
+        entryData._insertAfterContractor = contractor;
+        entryData._shiftSubsequentSr = true;
+      } else if (insertMode === "custom" && srNo > 0) {
+        entryData._insertTargetSrNo = srNo;
+        entryData._shiftSubsequentSr = true;
+      }
+
+      const savedRecord = await window.db.addPaymentSheet(entryData);
+      showToast(`✓ New Rate approval entry for "${styleCode}" (S.NO ${savedRecord?.sr_no || srNo}) saved!`);
 
       // ── Form reset after new entry (stay open) ──
       const savedPeriod = (document.getElementById("payment-period-input")?.value || "").trim();
@@ -10029,17 +10281,37 @@ async function savePaymentEntryFromForm() {
       // Clear image
       clearUploadedPaymentImage();
 
-      // Hide alert box
+      // Hide alert box & audit feedback
       const alertBox = document.getElementById("modal-payment-alert");
       if (alertBox) alertBox.style.display = "none";
-
-      // Auto-increment SR NO
-      const currentList = window.db.getPaymentSheets();
-      const periodItems = currentList.filter(it => (it.period || "").trim().toLowerCase() === savedPeriod.trim().toLowerCase());
-      if (document.getElementById("payment-sr")) document.getElementById("payment-sr").value = periodItems.length + 1;
+      const auditFb = document.getElementById("modal-audit-feedback");
+      if (auditFb) auditFb.style.display = "none";
 
       // Reset category to default
       if (document.getElementById("payment-category")) document.getElementById("payment-category").value = "SHIRT";
+
+      const keepChkEl = document.getElementById("payment-keep-contractor");
+      if (keepChkEl) keepChkEl.checked = keepContractor;
+
+      const afterIdEl = document.getElementById("payment-after-entry-id");
+      const modeSel = document.getElementById("payment-insert-mode");
+
+      if (keepContractor && contractor) {
+        if (document.getElementById("payment-contractor")) document.getElementById("payment-contractor").value = contractor;
+        if (afterIdEl && savedRecord?.id) afterIdEl.value = String(savedRecord.id);
+        if (modeSel) {
+          modeSel.dataset.userPicked = "";
+          modeSel.dataset.preferContractor = "1";
+        }
+      } else {
+        if (afterIdEl) afterIdEl.value = "";
+        if (modeSel) {
+          modeSel.dataset.userPicked = "";
+          modeSel.dataset.preferContractor = "";
+        }
+      }
+
+      updatePaymentModalPlacementUI();
 
       // Focus Style Code
       setTimeout(() => { document.getElementById("payment-style-code")?.focus(); }, 50);
@@ -10370,7 +10642,10 @@ function printPaymentSheet() {
 }
 
 function exportPaymentSheetToCSV() {
-  const list = window.db.getPaymentSheets();
+  const list = window.db.getPaymentSheets().slice().sort((a, b) =>
+    ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+    ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+  );
   if (list.length === 0) {
     showToast("No payment sheet records to export", "info");
     return;
@@ -12654,10 +12929,14 @@ function getPrintStudioSheetData(sheetType) {
     }));
   } else if (sheetType === "payment") {
     const activePeriod = (typeof getActiveRateApprovalPeriod === "function") ? getActiveRateApprovalPeriod() : "all";
-    let list = window.db?.getPaymentSheets ? window.db.getPaymentSheets() : [];
+    let list = window.db?.getPaymentSheets ? window.db.getPaymentSheets().slice() : [];
     if (activePeriod && activePeriod !== "all") {
       list = list.filter(p => (p.period || "").trim().toLowerCase() === activePeriod.trim().toLowerCase());
     }
+    list.sort((a, b) =>
+      ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+      ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+    );
     rows = list.map((p, i) => ({
       sr_no: p.sr_no || (i + 1),
       style_code: p.style_code || "",
@@ -13980,6 +14259,11 @@ const WHATSAPP_SHEET_DEFS = {
         list = list.filter(item => (item.contractor_name || "").toLowerCase() === contractorFilter.toLowerCase());
       }
 
+      list = list.slice().sort((a, b) =>
+        ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+        ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+      );
+
       const rows = list.map((item, idx) => {
         const qty = parseInt(item.pcs_qty, 10) || 0;
         const rate = parseFloat(item.rate) || 0;
@@ -14098,6 +14382,11 @@ const WHATSAPP_SHEET_DEFS = {
         filterParts.push(`Contractor: ${contractorFilter}`);
         list = list.filter(item => (item.contractor_name || "").toLowerCase() === contractorFilter.toLowerCase());
       }
+
+      list = list.slice().sort((a, b) =>
+        ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
+        ((parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0))
+      );
 
       const rows = list.map((item, idx) => {
         const rawCut = Number(item.cut_qty || item.total_pcs || 0);
@@ -15248,6 +15537,13 @@ if (document.readyState === "loading") {
 let _wagesActiveSubTab = "all"; // "all" | "joint" | "advances" | "contractor:<Name>"
 let _wagesSplitModalRows = [];
 
+function formatWagesPct(pct) {
+  const n = Number(pct);
+  if (isNaN(n)) return "60%";
+  const clean = Number.isInteger(n) ? n : Number(n.toFixed(2));
+  return `${clean}%`;
+}
+
 function getActiveWagesPeriod() {
   const sel = document.getElementById("wages-period-select");
   return (sel && sel.value) ? sel.value.trim() : "";
@@ -15396,7 +15692,7 @@ function initContractorWagesView() {
   document.getElementById("btn-wages-print-preset-cont")?.addEventListener("click", () => {
     document.querySelectorAll("#wages-print-cols-grid input[type='checkbox']").forEach(chk => {
       const lbl = (chk.dataset.colLabel || "").toLowerCase();
-      chk.checked = !lbl.includes("head 40") && !lbl.includes("head commission");
+      chk.checked = !lbl.includes("head 40") && !lbl.includes("head commission") && !lbl.includes("head comm") && !(lbl.includes("head") && lbl.includes("comm"));
     });
     const headChk = document.getElementById("chk-wages-print-head40");
     if (headChk) headChk.checked = false;
@@ -15428,7 +15724,43 @@ function initContractorWagesView() {
   document.getElementById("split-default-cont-pct")?.addEventListener("input", (e) => {
     const v = Math.min(100, Math.max(0, Number(e.target.value) || 0));
     const headEl = document.getElementById("split-default-head-pct");
-    if (headEl) headEl.value = 100 - v;
+    if (headEl) headEl.value = Number((100 - v).toFixed(2));
+  });
+
+  document.getElementById("split-default-head-pct")?.addEventListener("input", (e) => {
+    const v = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+    const contEl = document.getElementById("split-default-cont-pct");
+    if (contEl) contEl.value = Number((100 - v).toFixed(2));
+  });
+
+  // Per-Contractor Period Commission Split Controls
+  document.getElementById("wages-period-cont-pct")?.addEventListener("input", (e) => {
+    const raw = parseFloat(e.target.value);
+    if (isNaN(raw)) return;
+    const v = Math.min(100, Math.max(0, raw));
+    const headEl = document.getElementById("wages-period-head-pct");
+    if (headEl) headEl.value = Number((100 - v).toFixed(2));
+  });
+
+  document.getElementById("wages-period-head-pct")?.addEventListener("input", (e) => {
+    const raw = parseFloat(e.target.value);
+    if (isNaN(raw)) return;
+    const v = Math.min(100, Math.max(0, raw));
+    const contEl = document.getElementById("wages-period-cont-pct");
+    if (contEl) contEl.value = Number((100 - v).toFixed(2));
+  });
+
+  ["wages-period-cont-pct", "wages-period-head-pct"].forEach(id => {
+    document.getElementById(id)?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyContractorPeriodCommissionAction();
+      }
+    });
+  });
+
+  document.getElementById("btn-apply-wages-period-comm")?.addEventListener("click", () => {
+    applyContractorPeriodCommissionAction();
   });
 
   document.getElementById("split-cutting-input")?.addEventListener("input", (e) => {
@@ -15438,9 +15770,11 @@ function initContractorWagesView() {
     updateSplitModalSummaryDisplay(parseInt(document.getElementById("split-target-prod-qty")?.value, 10) || 0, val);
   });
 
-  document.getElementById("split-style-deduction-input")?.addEventListener("input", () => {
-    const cQty = Math.max(0, parseInt(document.getElementById("split-cutting-input")?.value, 10) || 0);
-    updateSplitModalSummaryDisplay(parseInt(document.getElementById("split-target-prod-qty")?.value, 10) || 0, cQty);
+  ["split-style-deduction-input", "split-style-other-rec-input"].forEach(id => {
+    document.getElementById(id)?.addEventListener("input", () => {
+      const cQty = Math.max(0, parseInt(document.getElementById("split-cutting-input")?.value, 10) || 0);
+      updateSplitModalSummaryDisplay(parseInt(document.getElementById("split-target-prod-qty")?.value, 10) || 0, cQty);
+    });
   });
 
   document.getElementById("btn-save-style-splits")?.addEventListener("click", () => {
@@ -15460,13 +15794,38 @@ function initContractorWagesView() {
         if (pcsInput) pcsInput.dataset.autoFetched = "0";
       }
       if (id === "wages-entry-cont-pct") {
-        const v = Math.min(100, Math.max(0, Number(document.getElementById(id).value) || 0));
-        const hEl = document.getElementById("wages-entry-head-pct");
-        if (hEl) hEl.value = 100 - v;
+        const raw = parseFloat(document.getElementById(id).value);
+        if (!isNaN(raw)) {
+          const v = Math.min(100, Math.max(0, raw));
+          const hEl = document.getElementById("wages-entry-head-pct");
+          if (hEl) hEl.value = Number((100 - v).toFixed(2));
+        }
+      }
+      if (id === "wages-entry-head-pct") {
+        const raw = parseFloat(document.getElementById(id).value);
+        if (!isNaN(raw)) {
+          const v = Math.min(100, Math.max(0, raw));
+          const cEl = document.getElementById("wages-entry-cont-pct");
+          if (cEl) cEl.value = Number((100 - v).toFixed(2));
+        }
       }
       updateWagesEntryModalPreview();
     });
   });
+
+  const syncModalDefaultComm = () => {
+    if (document.getElementById("wages-entry-id")?.value) return;
+    const p = (document.getElementById("wages-entry-period")?.value || getActiveWagesPeriod()).trim();
+    const c = (document.getElementById("wages-entry-contractor")?.value || "").trim();
+    if (!p || !c || !window.db) return;
+    const setting = window.db.getContractorPeriodCommSetting(p, c);
+    const cEl = document.getElementById("wages-entry-cont-pct");
+    const hEl = document.getElementById("wages-entry-head-pct");
+    if (cEl) cEl.value = setting.contractor_comm_pct;
+    if (hEl) hEl.value = setting.head_comm_pct;
+    updateWagesEntryModalPreview();
+  };
+  document.getElementById("wages-entry-contractor")?.addEventListener("change", syncModalDefaultComm);
 
   // Advance Modal Submit
   document.getElementById("form-wages-advance")?.addEventListener("submit", async (e) => {
@@ -15483,9 +15842,77 @@ function initContractorWagesView() {
   document.getElementById("wages-entry-style")?.addEventListener("change", () => autoFillCutting(true));
   document.getElementById("wages-entry-category")?.addEventListener("change", () => autoFillCutting(false));
   document.getElementById("wages-entry-period")?.addEventListener("change", () => {
-    if (!document.getElementById("wages-entry-id")?.value) autoFillCutting(true);
+    if (!document.getElementById("wages-entry-id")?.value) {
+      autoFillCutting(true);
+      const p = (document.getElementById("wages-entry-period")?.value || getActiveWagesPeriod()).trim();
+      const c = (document.getElementById("wages-entry-contractor")?.value || "").trim();
+      if (p && c && window.db) {
+        const setting = window.db.getContractorPeriodCommSetting(p, c);
+        const cEl = document.getElementById("wages-entry-cont-pct");
+        const hEl = document.getElementById("wages-entry-head-pct");
+        if (cEl) cEl.value = setting.contractor_comm_pct;
+        if (hEl) hEl.value = setting.head_comm_pct;
+        updateWagesEntryModalPreview();
+      }
+    }
   });
 }
+
+async function applyContractorPeriodCommissionAction() {
+  if (!window.db.canUserPerformAction("can_edit")) {
+    showToast("Permission Denied.", "error");
+    return;
+  }
+  const period = getActiveWagesPeriod();
+  const activeContName = _wagesActiveSubTab.startsWith("contractor:")
+    ? _wagesActiveSubTab.slice("contractor:".length)
+    : "";
+  if (!period || !activeContName) {
+    showToast("Pehle Payment Period aur Contractor tab select karein!", "warning");
+    return;
+  }
+
+  const contInput = document.getElementById("wages-period-cont-pct");
+  const headInput = document.getElementById("wages-period-head-pct");
+  const rawCont = parseFloat(contInput?.value);
+  const rawHead = parseFloat(headInput?.value);
+  if (isNaN(rawCont) && isNaN(rawHead)) {
+    showToast("Sahi Commission % darj karein (0–100).", "error");
+    return;
+  }
+
+  const contPct = !isNaN(rawCont)
+    ? Math.min(100, Math.max(0, Number(rawCont.toFixed(2))))
+    : Math.min(100, Math.max(0, Number((100 - rawHead).toFixed(2))));
+  const headPct = Number((100 - contPct).toFixed(2));
+
+  const res = await window.db.setContractorPeriodCommSetting(period, activeContName, contPct, headPct);
+  renderContractorWagesView();
+  const rowsMsg = res && res.updatedRows > 0 ? ` (${res.updatedRows} style rows recalculation complete)` : "";
+  showToast(`✓ ${activeContName} (${period}) ka commission ${formatWagesPct(contPct)} / ${formatWagesPct(headPct)} set ho gaya${rowsMsg}!`, "success");
+}
+window.applyContractorPeriodCommissionAction = applyContractorPeriodCommissionAction;
+
+async function handleAllContCommPctChange(period, contractorName, rawVal, which = "cont", inputEl = null) {
+  if (!window.db.canUserPerformAction("can_edit")) {
+    showToast("Permission Denied.", "error");
+    renderContractorWagesView();
+    return;
+  }
+  const num = parseFloat(rawVal);
+  if (isNaN(num)) {
+    if (inputEl && inputEl.dataset.orig != null) inputEl.value = inputEl.dataset.orig;
+    return;
+  }
+  const clamped = Math.min(100, Math.max(0, Number(num.toFixed(2))));
+  const contPct = which === "head" ? Number((100 - clamped).toFixed(2)) : clamped;
+  const headPct = Number((100 - contPct).toFixed(2));
+
+  await window.db.setContractorPeriodCommSetting(period, contractorName, contPct, headPct);
+  renderContractorWagesView();
+  showToast(`✓ ${contractorName} (${period}): ${formatWagesPct(contPct)} Cont / ${formatWagesPct(headPct)} Head set ho gaya!`, "success");
+}
+window.handleAllContCommPctChange = handleAllContCommPctChange;
 
 function renderContractorWagesView() {
   if (!window.db) return;
@@ -15563,14 +15990,39 @@ function renderContractorWagesView() {
 
   const summary = window.db.getContractorWagesSummary(period, activeContName);
   const netAdvVal = summary.advanceGiven + summary.extraDeduction - summary.advanceReturned;
+  const contPctLabel = summary.isMixedPct ? "CONT" : formatWagesPct(summary.contPct);
+  const headPctLabel = summary.isMixedPct ? "HEAD" : formatWagesPct(summary.headPct);
+
+  // Per-contractor Period Commission Split Panel (shown on individual contractor sheets)
+  const commPanel = document.getElementById("wages-period-comm-panel");
+  if (commPanel) {
+    if (activeContName !== "all") {
+      commPanel.style.display = "flex";
+      const setting = window.db.getContractorPeriodCommSetting(period, activeContName);
+      const lbl = document.getElementById("wages-comm-panel-label");
+      if (lbl) lbl.textContent = `⚙️ ${activeContName} Commission (${period || "Period"})`;
+      const mixedBadge = document.getElementById("wages-comm-mixed-badge");
+      if (mixedBadge) mixedBadge.style.display = setting.isMixed ? "inline-flex" : "none";
+      const cInp = document.getElementById("wages-period-cont-pct");
+      const hInp = document.getElementById("wages-period-head-pct");
+      if (cInp && document.activeElement !== cInp) cInp.value = setting.contractor_comm_pct;
+      if (hInp && document.activeElement !== hInp) hInp.value = setting.head_comm_pct;
+    } else {
+      commPanel.style.display = "none";
+    }
+  }
+
   const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
   setTxt("wages-kpi-pcs", summary.totalPcs.toLocaleString());
   setTxt("wages-kpi-styles", `${summary.stylesCount} Style Rows`);
   setTxt("wages-kpi-cariger", `Rs. ${summary.totalCarigerAmount.toLocaleString()}`);
+  setTxt("wages-kpi-comm-label", `COMMISSION (TOTAL / ${contPctLabel})`);
   setTxt("wages-kpi-comm-total", `Rs. ${summary.totalCommission.toLocaleString()}`);
+  setTxt("wages-kpi-comm-pct-sub", summary.isMixedPct ? "Cont Share:" : `${contPctLabel} Cont:`);
   setTxt("wages-kpi-comm60", `Rs. ${summary.contractorComm60.toLocaleString()}`);
   setTxt("wages-kpi-payable", `Rs. ${summary.netPayable.toLocaleString()}`);
-  setTxt("wages-kpi-net-sub", `Gross (Cariger+60%): Rs. ${summary.carigerPlus60.toLocaleString()} • Adv: Rs. ${netAdvVal.toLocaleString()}`);
+  setTxt("wages-kpi-net-sub", `Gross (Cariger+${summary.isMixedPct ? "Comm" : contPctLabel}): Rs. ${summary.carigerPlus60.toLocaleString()} • Adv: Rs. ${netAdvVal.toLocaleString()}`);
+  setTxt("wages-kpi-head-label", summary.isMixedPct ? "COMMISSION (HEAD)" : `COMMISSION ${headPctLabel} (HEAD)`);
   setTxt("wages-kpi-comm40", `Rs. ${summary.headComm40.toLocaleString()}`);
 
   const thead = document.getElementById("thead-contractor-wages");
@@ -15587,6 +16039,10 @@ function renderContractorWagesView() {
       !searchQuery || r.contractor_name.toLowerCase().includes(searchQuery)
     );
 
+    const masterContHdr = summary.isMixedPct ? "CONT COMM" : `CONT ${contPctLabel} COMM`;
+    const masterPlusHdr = summary.isMixedPct ? "CARIGER + COMM" : `CARIGER + ${contPctLabel}`;
+    const masterHeadHdr = summary.isMixedPct ? "HEAD COMM" : `HEAD ${headPctLabel} COMM`;
+
     thead.innerHTML = `
       <tr>
         <th style="width: 50px; text-align: center;">SR</th>
@@ -15595,9 +16051,10 @@ function renderContractorWagesView() {
         <th style="text-align: right;">TOTAL PCS QTY</th>
         <th style="text-align: right;">CARIGER AMOUNT</th>
         <th style="text-align: right;">TOTAL COMMISSION</th>
-        <th style="text-align: right; color: #10b981;">CONT 60% COMM</th>
-        <th style="text-align: right; background: rgba(16, 185, 129, 0.12); color: #10b981;">CARIGER + 60%</th>
-        <th style="text-align: right; background: rgba(244, 63, 94, 0.09); color: #f43f5e;">HEAD 40% COMM</th>
+        <th style="text-align: center;" title="Har contractor ka is time period ka Cont % / Head % set karein">COMM % (C / H)</th>
+        <th style="text-align: right; color: #10b981;">${masterContHdr}</th>
+        <th style="text-align: right; background: rgba(16, 185, 129, 0.12); color: #10b981;">${masterPlusHdr}</th>
+        <th style="text-align: right; background: rgba(244, 63, 94, 0.09); color: #f43f5e;">${masterHeadHdr}</th>
         <th style="text-align: right;">ADVANCE / RETURN</th>
         <th style="text-align: right;">NET PAYABLE</th>
         <th style="text-align: center; width: 120px;">OPEN SHEET</th>
@@ -15607,7 +16064,7 @@ function renderContractorWagesView() {
     if (allContRows.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="12" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
+          <td colspan="13" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
             <div style="font-size: 1.8rem; margin-bottom: 0.4rem;">🧮</div>
             <strong>Is time period (${escapeHtml(period || '-')}) mein abhi koi contractor wages sheet nahi bani.</strong>
             <div style="margin-top: 0.45rem; font-size: 0.82rem;">
@@ -15633,6 +16090,8 @@ function renderContractorWagesView() {
       gComm40 += c.headComm40;
       gAdvNet += advNet;
       gNet += c.netPayable;
+      const safeContJs = escapeHtml(c.contractor_name).replace(/'/g, "\\'");
+      const safePeriodJs = escapeHtml(period).replace(/'/g, "\\'");
 
       return `
         <tr>
@@ -15642,13 +16101,27 @@ function renderContractorWagesView() {
           <td style="text-align: right; font-family: var(--font-mono); font-weight: 700;">${c.totalPcs.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono);">Rs. ${c.totalCarigerAmount.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono);">Rs. ${c.totalCommission.toLocaleString()}</td>
+          <td style="text-align: center; white-space: nowrap;">
+            <div class="wages-inline-pct-wrap" title="Is period (${escapeHtml(period)}) ke liye ${escapeHtml(c.contractor_name)} ka Cont % / Head % set karein">
+              <input type="text" inputmode="decimal" class="wages-inline-num wages-inline-pct"
+                value="${c.contPct}" data-orig="${c.contPct}" ${!canEdit ? 'disabled' : ''}
+                onchange="handleAllContCommPctChange('${safePeriodJs}', '${safeContJs}', this.value, 'cont', this)"
+                onkeydown="if(event.key==='Enter'){this.blur();}">
+              <span style="font-weight: 800; color: var(--text-muted); font-size: 0.75rem;">/</span>
+              <input type="text" inputmode="decimal" class="wages-inline-num wages-inline-pct"
+                value="${c.headPct}" data-orig="${c.headPct}" ${!canEdit ? 'disabled' : ''}
+                onchange="handleAllContCommPctChange('${safePeriodJs}', '${safeContJs}', this.value, 'head', this)"
+                onkeydown="if(event.key==='Enter'){this.blur();}">
+            </div>
+            ${c.isMixedPct ? `<div style="font-size: 0.62rem; color: #f59e0b; font-weight: 700;">Mixed rows</div>` : ""}
+          </td>
           <td style="text-align: right; font-family: var(--font-mono); color: #10b981; font-weight: 700;">Rs. ${c.contractorComm60.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: #10b981; background: rgba(16, 185, 129, 0.08);">Rs. ${c.carigerPlus60.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: #f43f5e; background: rgba(244, 63, 94, 0.06);">Rs. ${c.headComm40.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono); color: ${advNet < 0 ? '#f59e0b' : 'var(--text-muted)'};">${advNet >= 0 ? '+' : ''}Rs. ${advNet.toLocaleString()}</td>
           <td style="text-align: right; font-family: var(--font-mono); font-weight: 800;">Rs. ${c.netPayable.toLocaleString()}</td>
           <td style="text-align: center;">
-            <button type="button" class="btn btn-primary btn-xs" onclick="switchContractorWagesSubTab('contractor:${escapeHtml(c.contractor_name)}')">
+            <button type="button" class="btn btn-primary btn-xs" onclick="switchContractorWagesSubTab('contractor:${safeContJs}')">
               Open Sheet →
             </button>
           </td>
@@ -15663,6 +16136,7 @@ function renderContractorWagesView() {
         <td style="text-align: right; font-family: var(--font-mono);">${gPcs.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono);">Rs. ${gCariger.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono);">Rs. ${gCommTot.toLocaleString()}</td>
+        <td style="text-align: center; font-size: 0.7rem; color: var(--text-muted);">${summary.isMixedPct ? 'Custom' : `${contPctLabel}/${headPctLabel}`}</td>
         <td style="text-align: right; font-family: var(--font-mono); color: #10b981;">Rs. ${gComm60.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono); color: #10b981;">Rs. ${gPay60.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono); color: #f43f5e;">Rs. ${gComm40.toLocaleString()}</td>
@@ -15847,6 +16321,7 @@ function renderContractorWagesView() {
   }
 
   let totPcs = 0, totCommRaw = 0, totCariger = 0, totContExact = 0, totHeadExact = 0;
+  const activeContSetting = window.db.getContractorPeriodCommSetting(period, activeContName);
 
   tbody.innerHTML = rows.map((r, idx) => {
     const m = window.db.computeContractorPayRowMetrics(r, splitRowsPeriod);
@@ -15855,6 +16330,13 @@ function renderContractorWagesView() {
     totCariger += m.carigerAmount;
     totContExact += m.commissionTotalRaw * (m.contPct / 100);
     totHeadExact += m.commissionTotalRaw * (m.headPct / 100);
+
+    const rowPctDiffers = summary.isMixedPct ||
+      m.contPct !== activeContSetting.contractor_comm_pct ||
+      m.headPct !== activeContSetting.head_comm_pct;
+    const rowPctNote = rowPctDiffers
+      ? `<div style="font-size: 0.62rem; color: #f59e0b; font-weight: 700;">(${m.contPct}/${m.headPct}%)</div>`
+      : "";
 
     const sharedBadge = m.isShared
       ? `<div style="margin-top: 2px;"><span class="badge-tag inline" style="font-size: 0.62rem; padding: 1px 5px; background: rgba(245, 158, 11, 0.14); color: #f59e0b; cursor: pointer;" onclick="openSplitJointStyleModal('${escapeHtml(period)}', '${escapeHtml(r.style_code)}', '${escapeHtml(r.category)}')" title="Click to adjust split among ${m.sharedCount} contractors">✂️ Shared (${m.sharedCount} Cont)</span></div>`
@@ -15907,6 +16389,7 @@ function renderContractorWagesView() {
         </td>
         <td style="text-align: right; font-family: var(--font-mono); font-weight: 700; background: rgba(56, 189, 248, 0.05);">
           ${commFormatted}
+          ${rowPctNote}
         </td>
         <td style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: #10b981; background: rgba(16, 185, 129, 0.05);">
           ${m.carigerAmount.toLocaleString()}
@@ -15964,14 +16447,14 @@ function renderContractorWagesView() {
       <td colspan="5"></td>
     </tr>
     <tr style="background: rgba(56, 189, 248, 0.06);">
-      <td colspan="8" style="text-align: right; color: #38bdf8;">Commission 60% (Contractor Share):</td>
+      <td colspan="8" style="text-align: right; color: #38bdf8;">Commission ${contPctLabel} (Contractor Share):</td>
       <td style="text-align: right; font-family: var(--font-mono); color: #38bdf8; font-size: 0.95rem;">${comm60.toLocaleString()}</td>
       <td style="text-align: right; font-family: var(--font-mono); color: #10b981;">${totCariger.toLocaleString()} <span style="font-size:0.7rem; color:var(--text-muted); font-weight:600;">(Cariger 100%)</span></td>
-      <td colspan="5" style="text-align: left; color: #f43f5e;">Head Share (40%): <strong style="font-family: var(--font-mono);">Rs. ${comm40.toLocaleString()}</strong></td>
+      <td colspan="5" style="text-align: left; color: #f43f5e;">Head Share (${headPctLabel}): <strong style="font-family: var(--font-mono);">Rs. ${comm40.toLocaleString()}</strong></td>
     </tr>
     <tr style="background: rgba(16, 185, 129, 0.1);">
       <td colspan="8" style="text-align: right; color: #10b981;">
-        Total Payment (Cariger + 60% Comm): <strong style="font-family: var(--font-mono); font-size: 0.95rem;">Rs. ${carigerPlus60.toLocaleString()}</strong>
+        Total Payment (Cariger + ${summary.isMixedPct ? "Cont" : contPctLabel} Comm): <strong style="font-family: var(--font-mono); font-size: 0.95rem;">Rs. ${carigerPlus60.toLocaleString()}</strong>
       </td>
       <td colspan="2" style="text-align: right;">
         <div style="display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.45rem; white-space: nowrap;">
@@ -16121,6 +16604,8 @@ async function updateWagesInlineField(id, field, rawVal, focusTarget = null) {
   }
   if (field === "deduction_pcs") {
     updated._syncDeductionToSiblings = true;
+  } else if (field === "other_rec_pcs") {
+    updated._syncOtherRecToSiblings = true;
   }
 
   await window.db.upsertContractorPaySplit(updated);
@@ -16200,6 +16685,10 @@ function openSplitJointStyleModal(period, styleCode, category) {
     ...existingSplits.map(s => parseInt(s.deduction_pcs, 10) || 0),
     payEntry ? (parseInt(payEntry.deduction_pcs != null ? payEntry.deduction_pcs : payEntry.deducted_pcs, 10) || 0) : 0
   );
+  const singleStyleOtherRec = Math.max(
+    0,
+    ...existingSplits.map(s => parseInt(s.other_rec_pcs, 10) || 0)
+  );
 
   const workDist = window.db.getWorkDistribution ? window.db.getWorkDistribution() : [];
   const distRate = Number(workDist.find(w =>
@@ -16222,6 +16711,8 @@ function openSplitJointStyleModal(period, styleCode, category) {
   if (cutInputEl) cutInputEl.value = cuttingQty;
   const dedInputEl = document.getElementById("split-style-deduction-input");
   if (dedInputEl) dedInputEl.value = singleStyleDeduction;
+  const otherInputEl = document.getElementById("split-style-other-rec-input");
+  if (otherInputEl) otherInputEl.value = singleStyleOtherRec;
 
   document.getElementById("split-default-cont-rate").value = defaultContRate;
   document.getElementById("split-default-kar-rate").value = defaultKarRate;
@@ -16234,18 +16725,21 @@ function openSplitJointStyleModal(period, styleCode, category) {
     // Auto-seed contractors if joint name like ASIF/NAV or IMT/ASIM
     const resolved = payEntry ? window.db._resolveJointContractorsFromText(payEntry.contractor_name) : [];
     if (resolved.length > 0) {
-      _wagesSplitModalRows = resolved.map(cName => ({
-        id: "",
-        contractor_name: cName,
-        pcs_qty: 0,
-        contractor_rate: defaultContRate,
-        karigar_rate: defaultKarRate,
-        contractor_comm_pct: 60,
-        head_comm_pct: 40,
-        other_rec_pcs: 0,
-        deduction_pcs: 0,
-        remarks: payEntry?.remarks_1 || ""
-      }));
+      _wagesSplitModalRows = resolved.map(cName => {
+        const setting = window.db.getContractorPeriodCommSetting(cleanPeriod, cName);
+        return {
+          id: "",
+          contractor_name: cName,
+          pcs_qty: 0,
+          contractor_rate: defaultContRate,
+          karigar_rate: defaultKarRate,
+          contractor_comm_pct: setting.contractor_comm_pct,
+          head_comm_pct: setting.head_comm_pct,
+          other_rec_pcs: 0,
+          deduction_pcs: 0,
+          remarks: payEntry?.remarks_1 || ""
+        };
+      });
     } else {
       // e.g. "6 CONTRACTORS" -> start with 2 blank rows ready to add up to 6+
       _wagesSplitModalRows = [
@@ -16263,8 +16757,10 @@ window.openSplitJointStyleModal = openSplitJointStyleModal;
 function addSplitModalContractorRow() {
   const cRate = Number(document.getElementById("split-default-cont-rate")?.value) || 0;
   const kRate = Number(document.getElementById("split-default-kar-rate")?.value) || 0;
-  const cPct = Number(document.getElementById("split-default-cont-pct")?.value) || 60;
-  const hPct = Number(document.getElementById("split-default-head-pct")?.value) || 40;
+  const rawC = parseFloat(document.getElementById("split-default-cont-pct")?.value);
+  const rawH = parseFloat(document.getElementById("split-default-head-pct")?.value);
+  const cPct = !isNaN(rawC) ? rawC : 60;
+  const hPct = !isNaN(rawH) ? rawH : Number((100 - cPct).toFixed(2));
   _wagesSplitModalRows.push({
     id: "",
     contractor_name: "",
@@ -16340,22 +16836,16 @@ function renderSplitModalRowsTable() {
           ${m.commPerPc > 0 ? m.commPerPc.toLocaleString() : '0'}
         </td>
         <td>
-          <input type="text" inputmode="numeric" class="wages-inline-num" style="width: 72px;" value="${m.otherRecPcs}"
+          <input type="text" class="wages-inline-text" style="min-width: 135px;" value="${escapeHtml(r.remarks || '')}"
             data-split-row="${idx}" data-split-col="3"
             onkeydown="handleSplitGridKeyDown(event, ${idx}, 3)"
-            oninput="updateSplitModalRow(${idx}, 'other_rec_pcs', this.value, true)">
-        </td>
-        <td>
-          <input type="text" class="wages-inline-text" style="min-width: 135px;" value="${escapeHtml(r.remarks || '')}"
-            data-split-row="${idx}" data-split-col="4"
-            onkeydown="handleSplitGridKeyDown(event, ${idx}, 4)"
             onchange="updateSplitModalRow(${idx}, 'remarks', this.value)">
         </td>
         <td style="text-align: right; font-family: var(--font-mono); font-weight: 700; color: #10b981;" id="split-row-cariger-${idx}">
           ${m.carigerAmount.toLocaleString()}
         </td>
         <td style="text-align: right; font-family: var(--font-mono); font-weight: 700;" id="split-row-comm60-${idx}">
-          ${m.contractorCommAmt.toLocaleString()}
+          ${m.contractorCommAmt.toLocaleString()} <span style="font-size:0.65rem; color:var(--text-muted);">(${m.contPct}%)</span>
         </td>
         <td style="text-align: center;">
           <button type="button" class="btn btn-secondary btn-xs" style="color: var(--accent-rose);"
@@ -16369,14 +16859,14 @@ function renderSplitModalRowsTable() {
 }
 
 function updateSplitModalSummaryDisplay(targetProd, cuttingQty) {
-  let totalAssigned = 0, totalOtherRec = 0, totalCariger = 0, totalContComm = 0;
+  let totalAssigned = 0, totalCariger = 0, totalContComm = 0;
   const effCutting = Math.max(0, parseInt(document.getElementById("split-cutting-input")?.value, 10) || cuttingQty || 0);
   const styleDed = Math.max(0, parseInt(document.getElementById("split-style-deduction-input")?.value, 10) || 0);
+  const styleOtherRec = Math.max(0, parseInt(document.getElementById("split-style-other-rec-input")?.value, 10) || 0);
 
   _wagesSplitModalRows.forEach((r, idx) => {
     const m = window.db.computeContractorPayRowMetrics(r, _wagesSplitModalRows);
     totalAssigned += m.pcsQty;
-    totalOtherRec += m.otherRecPcs;
     totalCariger += m.carigerAmount;
     totalContComm += m.contractorCommAmt;
     const cpEl = document.getElementById(`split-row-commpc-${idx}`);
@@ -16384,15 +16874,17 @@ function updateSplitModalSummaryDisplay(targetProd, cuttingQty) {
     const mEl = document.getElementById(`split-row-comm60-${idx}`);
     if (cpEl) cpEl.textContent = m.commPerPc > 0 ? m.commPerPc.toLocaleString() : '0';
     if (cEl) cEl.textContent = m.carigerAmount.toLocaleString();
-    if (mEl) mEl.textContent = m.contractorCommAmt.toLocaleString();
+    if (mEl) mEl.innerHTML = `${m.contractorCommAmt.toLocaleString()} <span style="font-size:0.65rem; color:var(--text-muted);">(${m.contPct}%)</span>`;
   });
 
   const prodEl = document.getElementById("split-disp-prod");
   if (prodEl) prodEl.textContent = totalAssigned.toLocaleString();
+  const otherDispEl = document.getElementById("split-disp-other");
+  if (otherDispEl) otherDispEl.textContent = styleOtherRec.toLocaleString();
   const dedDispEl = document.getElementById("split-disp-ded");
   if (dedDispEl) dedDispEl.textContent = styleDed.toLocaleString();
 
-  const cutBalance = effCutting - totalAssigned - totalOtherRec - styleDed;
+  const cutBalance = effCutting - totalAssigned - styleOtherRec - styleDed;
   const remEl = document.getElementById("split-disp-remaining");
   if (remEl) {
     remEl.textContent = cutBalance.toLocaleString();
@@ -16400,7 +16892,7 @@ function updateSplitModalSummaryDisplay(targetProd, cuttingQty) {
   }
   const sumEl = document.getElementById("split-footer-summary");
   if (sumEl) {
-    sumEl.textContent = `Cut: ${effCutting.toLocaleString()} − Contractors Pcs: ${totalAssigned.toLocaleString()} − Ded (1x): ${styleDed.toLocaleString()} − Other: ${totalOtherRec.toLocaleString()} = Balance: ${cutBalance.toLocaleString()} • Cariger: Rs. ${totalCariger.toLocaleString()} • 60% Comm: Rs. ${totalContComm.toLocaleString()}`;
+    sumEl.textContent = `Cut: ${effCutting.toLocaleString()} − Contractors Pcs: ${totalAssigned.toLocaleString()} − Ded (1x): ${styleDed.toLocaleString()} − Other (1x): ${styleOtherRec.toLocaleString()} = Balance: ${cutBalance.toLocaleString()} • Cariger: Rs. ${totalCariger.toLocaleString()} • Cont Comm: Rs. ${totalContComm.toLocaleString()}`;
   }
 }
 
@@ -16434,6 +16926,12 @@ function updateSplitModalRow(idx, field, val, skipFullRender = false) {
   if (!_wagesSplitModalRows[idx]) return;
   if (field === "contractor_name") {
     _wagesSplitModalRows[idx][field] = toProperCase(val);
+    if (!_wagesSplitModalRows[idx].id && _wagesSplitModalRows[idx].contractor_name) {
+      const splitPeriod = (document.getElementById("split-period")?.value || getActiveWagesPeriod()).trim();
+      const setting = window.db.getContractorPeriodCommSetting(splitPeriod, _wagesSplitModalRows[idx].contractor_name);
+      _wagesSplitModalRows[idx].contractor_comm_pct = setting.contractor_comm_pct;
+      _wagesSplitModalRows[idx].head_comm_pct = setting.head_comm_pct;
+    }
   } else if (field === "remarks") {
     _wagesSplitModalRows[idx][field] = toProperCase(val);
   } else if (field === "contractor_rate" || field === "karigar_rate") {
@@ -16465,6 +16963,7 @@ async function saveStyleSplitsFromModal() {
   const category = document.getElementById("split-category")?.value || "SHIRT";
   const cuttingQty = Math.max(0, parseInt(document.getElementById("split-cutting-input")?.value, 10) || parseInt(document.getElementById("split-cutting-qty")?.value, 10) || 0);
   const styleDeduction = Math.max(0, parseInt(document.getElementById("split-style-deduction-input")?.value, 10) || 0);
+  const styleOtherRec = Math.max(0, parseInt(document.getElementById("split-style-other-rec-input")?.value, 10) || 0);
 
   const validRows = _wagesSplitModalRows.filter(r => (r.contractor_name || "").trim() && (parseInt(r.pcs_qty, 10) || 0) >= 0);
   if (validRows.length === 0) {
@@ -16475,7 +16974,7 @@ async function saveStyleSplitsFromModal() {
   const btn = document.getElementById("btn-save-style-splits");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
   try {
-    await window.db.saveStyleContractorSplits(period, styleCode, category, cuttingQty, payId, validRows, styleDeduction);
+    await window.db.saveStyleContractorSplits(period, styleCode, category, cuttingQty, payId, validRows, styleDeduction, styleOtherRec);
     closeModal("modal-split-joint-style");
     renderContractorWagesView();
     showToast(`✓ ${styleCode} (${validRows.length} contractors) split save ho gaya!`, "success");
@@ -16815,6 +17314,21 @@ function autoFillWagesEntryCuttingFromMaster(allowCategoryAutoSelect = true) {
     }
   }
 
+  if (!isEditMode && typeof window.db.getContractorPaySplits === "function") {
+    const existingSiblings = window.db.getContractorPaySplits(period, "all").filter(s =>
+      (s.style_code || "").trim().toUpperCase() === code &&
+      (s.category || "SHIRT").trim().toUpperCase() === effectiveCat
+    );
+    if (existingSiblings.length > 0) {
+      const sharedOther = Math.max(0, ...existingSiblings.map(s => parseInt(s.other_rec_pcs, 10) || 0));
+      const sharedDed = Math.max(0, ...existingSiblings.map(s => parseInt(s.deduction_pcs, 10) || 0));
+      const otherEl = document.getElementById("wages-entry-other-rec");
+      const dedEl = document.getElementById("wages-entry-deduction");
+      if (otherEl && (!otherEl.value || parseInt(otherEl.value, 10) === 0) && sharedOther > 0) otherEl.value = sharedOther;
+      if (dedEl && (!dedEl.value || parseInt(dedEl.value, 10) === 0) && sharedDed > 0) dedEl.value = sharedDed;
+    }
+  }
+
   updateWagesEntryModalPreview();
 }
 
@@ -16847,11 +17361,16 @@ function openWagesEntryModal(editId = null) {
   pcsInputEl.placeholder = "";
   pcsInputEl.dataset.autoFetched = "0";
   document.getElementById("wages-entry-cont-rate").value = existing ? existing.contractor_rate : 0;
+  const defaultComm = (!existing && activeCont)
+    ? window.db.getContractorPeriodCommSetting(period, activeCont)
+    : { contractor_comm_pct: 60, head_comm_pct: 40 };
+
   document.getElementById("wages-entry-kar-rate").value = existing ? existing.karigar_rate : 0;
-  document.getElementById("wages-entry-cont-pct").value = existing ? existing.contractor_comm_pct : 60;
-  document.getElementById("wages-entry-head-pct").value = existing ? existing.head_comm_pct : 40;
-  document.getElementById("wages-entry-other-rec").value = existing ? existing.other_rec_pcs : 0;
-  document.getElementById("wages-entry-deduction").value = existing ? existing.deduction_pcs : 0;
+  document.getElementById("wages-entry-cont-pct").value = existing ? existing.contractor_comm_pct : defaultComm.contractor_comm_pct;
+  document.getElementById("wages-entry-head-pct").value = existing ? existing.head_comm_pct : defaultComm.head_comm_pct;
+  const existingMetrics = existing ? window.db.computeContractorPayRowMetrics(existing) : null;
+  document.getElementById("wages-entry-other-rec").value = existingMetrics ? existingMetrics.otherRecPcs : 0;
+  document.getElementById("wages-entry-deduction").value = existingMetrics ? existingMetrics.deductionPcs : 0;
   document.getElementById("wages-entry-remarks").value = existing ? existing.remarks : "";
 
   if (existing) {
@@ -16898,6 +17417,11 @@ function updateWagesEntryModalPreview() {
 }
 
 async function saveWagesEntryFromModal() {
+  const rawContPct = document.getElementById("wages-entry-cont-pct")?.value;
+  const rawHeadPct = document.getElementById("wages-entry-head-pct")?.value;
+  const contPctVal = (rawContPct !== "" && rawContPct != null && !isNaN(Number(rawContPct))) ? Number(rawContPct) : 60;
+  const headPctVal = (rawHeadPct !== "" && rawHeadPct != null && !isNaN(Number(rawHeadPct))) ? Number(rawHeadPct) : Number((100 - contPctVal).toFixed(2));
+
   const entry = {
     id: document.getElementById("wages-entry-id")?.value || "",
     period: document.getElementById("wages-entry-period")?.value || getActiveWagesPeriod(),
@@ -16908,8 +17432,8 @@ async function saveWagesEntryFromModal() {
     pcs_qty: document.getElementById("wages-entry-pcs")?.value || 0,
     contractor_rate: document.getElementById("wages-entry-cont-rate")?.value || 0,
     karigar_rate: document.getElementById("wages-entry-kar-rate")?.value || 0,
-    contractor_comm_pct: document.getElementById("wages-entry-cont-pct")?.value || 60,
-    head_comm_pct: document.getElementById("wages-entry-head-pct")?.value || 40,
+    contractor_comm_pct: contPctVal,
+    head_comm_pct: headPctVal,
     other_rec_pcs: document.getElementById("wages-entry-other-rec")?.value || 0,
     deduction_pcs: document.getElementById("wages-entry-deduction")?.value || 0,
     remarks: toProperCase(document.getElementById("wages-entry-remarks")?.value || "")
@@ -16921,6 +17445,8 @@ async function saveWagesEntryFromModal() {
   }
 
   const isEdit = !!(entry.id && String(entry.id).trim() !== "");
+  if (isEdit || Number(entry.other_rec_pcs) > 0) entry._syncOtherRecToSiblings = true;
+  if (isEdit || Number(entry.deduction_pcs) > 0) entry._syncDeductionToSiblings = true;
   await window.db.upsertContractorPaySplit(entry);
   populateContractorWagesPeriods();
   renderContractorWagesView();
@@ -17035,10 +17561,11 @@ function exportContractorWagesMultiSheetExcel() {
   // 1. All Cont Pay Sheet
   const masterRowsXml = [];
   masterRowsXml.push(`<Row>${makeCell("HAND EMBROIDERY - ALL CONTRACTORS PAY SHEET (" + period + ")", "String", "Title")}</Row>`);
-  masterRowsXml.push(`<Row>${["SR.NO", "CONTRACTOR", "STYLES", "PCS QTY", "CARIGER AMOUNT", "TOTAL COMM", "CONT 60%", "CARIGER + 60%", "HEAD 40%", "ADVANCE/RET", "NET PAYABLE"].map(h => makeCell(h, "String", "Header")).join("")}</Row>`);
+  masterRowsXml.push(`<Row>${["SR.NO", "CONTRACTOR", "STYLES", "PCS QTY", "CARIGER AMOUNT", "TOTAL COMM", "COMM % (C/H)", "CONT COMM", "CARIGER + COMM", "HEAD COMM", "ADVANCE/RET", "NET PAYABLE"].map(h => makeCell(h, "String", "Header")).join("")}</Row>`);
 
   allSummary.forEach((c, idx) => {
     const advNet = c.advanceReturned - c.advanceGiven - c.extraDeduction;
+    const pctTag = `${c.contPct}/${c.headPct}%`;
     masterRowsXml.push(`<Row>${[
       makeCell(idx + 1, "Number"),
       makeCell(c.contractor_name, "String"),
@@ -17046,6 +17573,7 @@ function exportContractorWagesMultiSheetExcel() {
       makeCell(c.totalPcs, "Number"),
       makeCell(c.totalCarigerAmount, "Number"),
       makeCell(c.totalCommission, "Number"),
+      makeCell(pctTag, "String"),
       makeCell(c.contractorComm60, "Number"),
       makeCell(c.carigerPlus60, "Number"),
       makeCell(c.headComm40, "Number"),
@@ -17061,9 +17589,11 @@ function exportContractorWagesMultiSheetExcel() {
   allSummary.forEach(c => {
     const rows = window.db.getContractorPaySplits(period, c.contractor_name);
     const advNet = c.advanceGiven + c.extraDeduction - c.advanceReturned;
+    const contShareLbl = c.isMixedPct ? "Cont" : formatWagesPct(c.contPct);
+    const headShareLbl = c.isMixedPct ? "Head" : formatWagesPct(c.headPct);
     const rXml = [];
     rXml.push(`<Row>${makeCell("HAND EMBROIDERY WAGES PAYMENT", "String", "Title")}${makeCell("PAYMENT PERIOD: " + period, "String", "Title")}${makeCell("Net Payable (After Adv)", "String", "Header")}${makeCell(c.netPayable, "Number", "RedBold")}</Row>`);
-    rXml.push(`<Row>${makeCell(c.contractor_name.toUpperCase() + " CONTRACTOR", "String", "Title")}${makeCell("", "String")}${makeCell("Commission 40%", "String", "Header")}${makeCell(c.headComm40, "Number", "RedBold")}</Row>`);
+    rXml.push(`<Row>${makeCell(c.contractor_name.toUpperCase() + " CONTRACTOR", "String", "Title")}${makeCell("", "String")}${makeCell(`Commission ${headShareLbl}`, "String", "Header")}${makeCell(c.headComm40, "Number", "RedBold")}</Row>`);
     rXml.push(`<Row>${["SR.NO", "STYLE CODE", "CATEGORY", "CUTTING", "PCS QTY", "Contractor Rate", "Karigar Rate", "Commission", "Commission Total AMT", "AMOUNT", "Other Rec", "Deduction", "Balance Pcs", "Remarks"].map(h => makeCell(h, "String", "Header")).join("")}</Row>`);
 
     rows.forEach((r, idx) => {
@@ -17099,7 +17629,7 @@ function exportContractorWagesMultiSheetExcel() {
     rXml.push(`<Row>${[
       makeCell("", "String"), makeCell("", "String"), makeCell("", "String"), makeCell("", "String"),
       makeCell("", "String"), makeCell("", "String"), makeCell("", "String"),
-      makeCell("60% Cont Comm", "String", "Header"),
+      makeCell(`${contShareLbl} Cont Comm`, "String", "Header"),
       makeCell(c.contractorComm60, "Number", "Header"),
       makeCell(c.carigerPlus60, "Number", "Header")
     ].join("")}</Row>`);
@@ -17175,6 +17705,7 @@ function exportContractorWagesWhatsAppImage() {
   }
   const summary = window.db.getContractorWagesSummary(period, activeContName);
   const advNet = summary.advanceGiven + summary.extraDeduction - summary.advanceReturned;
+  const contPctTag = summary.isMixedPct ? "Cont" : formatWagesPct(summary.contPct);
 
   const width = 1560;
   const rowH = 38;
@@ -17217,7 +17748,7 @@ function exportContractorWagesWhatsAppImage() {
 
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 16px Arial";
-  ctx.fillText("Cariger + 60% Comm", width - 505, 51);
+  ctx.fillText(`Cariger + ${contPctTag} Comm`, width - 505, 51);
   ctx.fillText(advNet !== 0 ? "Net Payable (After Adv)" : "Net Final Payable", width - 505, 102);
 
   ctx.fillStyle = "#047857";
@@ -17311,7 +17842,7 @@ function exportContractorWagesWhatsAppImage() {
   ctx.font = "bold 15px Arial";
   ctx.textAlign = "right";
   ctx.fillText(`Total Pcs: ${summary.totalPcs.toLocaleString()}`, 480, y + 26);
-  ctx.fillText(`Comm: ${summary.totalCommission.toLocaleString()} (60%: ${summary.contractorComm60.toLocaleString()})`, 860, y + 26);
+  ctx.fillText(`Comm: ${summary.totalCommission.toLocaleString()} (${contPctTag}: ${summary.contractorComm60.toLocaleString()})`, 860, y + 26);
   ctx.fillStyle = "#047857";
   ctx.fillText(`Cariger: ${summary.totalCarigerAmount.toLocaleString()}`, 1020, y + 26);
   ctx.fillStyle = "#dc2626";
@@ -17381,9 +17912,10 @@ function openWagesPrintConfigModal() {
   const savedSet = Array.isArray(savedCols) ? new Set(savedCols.map(s => String(s).toLowerCase())) : null;
   grid.innerHTML = columns.map(col => {
     const low = col.label.toLowerCase();
+    const isHeadCol = low.includes("head 40") || low.includes("head commission") || low.includes("head comm") || (low.includes("head") && low.includes("comm"));
     const isChecked = savedSet
       ? savedSet.has(low)
-      : (!low.includes("head 40") && !low.includes("head commission"));
+      : !isHeadCol;
     return `
       <label style="display:flex; align-items:center; gap:0.45rem; padding:0.45rem 0.6rem; border:1px solid var(--border); border-radius:8px; background:var(--surface-2, rgba(255,255,255,0.03)); cursor:pointer; font-size:0.8rem; font-weight:600;">
         <input type="checkbox" class="wages-print-col-chk" data-col-idx="${col.idx}" data-col-label="${escapeHtml(col.label)}" ${isChecked ? "checked" : ""} style="width:15px; height:15px; accent-color:var(--primary);">
@@ -17514,6 +18046,8 @@ function printContractorWagesSheet(selectedIndices = null, showHead40 = false) {
   const summaryScope = _wagesActiveSubTab.startsWith("contractor:") ? activeContName : "all";
   const summary = window.db.getContractorWagesSummary(period, summaryScope);
   const advNet = (summary.advanceReturned || 0) - (summary.advanceGiven || 0) - (summary.extraDeduction || 0);
+  const contPctText = summary.isMixedPct ? "Cont" : formatWagesPct(summary.contPct);
+  const headPctText = summary.isMixedPct ? "Head" : formatWagesPct(summary.headPct);
 
   let footerRowHtml = "";
   if (_wagesActiveSubTab.startsWith("contractor:") || _wagesActiveSubTab === "all") {
@@ -17524,9 +18058,9 @@ function printContractorWagesSheet(selectedIndices = null, showHead40 = false) {
       else if (lbl === "pcs qty" || lbl === "total pcs qty") val = summary.totalPcs.toLocaleString();
       else if (lbl === "cariger amount") val = `Rs. ${summary.totalCarigerAmount.toLocaleString()}`;
       else if (lbl === "commission total amt" || lbl === "total commission") val = `Rs. ${summary.totalCommission.toLocaleString()}`;
-      else if (lbl === "cont 60% comm") val = `Rs. ${summary.contractorComm60.toLocaleString()}`;
-      else if (lbl === "cariger + 60%") val = `Rs. ${summary.carigerPlus60.toLocaleString()}`;
-      else if (lbl === "head 40% comm") val = `Rs. ${summary.headComm40.toLocaleString()}`;
+      else if (lbl.startsWith("cont ") && lbl.includes("comm")) val = `Rs. ${summary.contractorComm60.toLocaleString()}`;
+      else if (lbl.startsWith("cariger +")) val = `Rs. ${summary.carigerPlus60.toLocaleString()}`;
+      else if (lbl.startsWith("head ") && lbl.includes("comm")) val = `Rs. ${summary.headComm40.toLocaleString()}`;
       else if (lbl === "advance / return") val = `Rs. ${advNet.toLocaleString()}`;
       else if (lbl === "net payable") val = `Rs. ${summary.netPayable.toLocaleString()}`;
       const align = ths[idx]?.style.textAlign || "left";
@@ -17543,10 +18077,10 @@ function printContractorWagesSheet(selectedIndices = null, showHead40 = false) {
           <div style="font-size:13px; font-weight:bold; margin-top:3px;">PERIOD: ${escapeHtml(period)} | CONTRACTOR: ${escapeHtml(activeContName.toUpperCase())}</div>
         </div>
         <div style="text-align:right; font-size:13px; font-weight:bold; line-height:1.45;">
-          <div>Cariger Amount &amp; 60%: <span style="color:#047857;">Rs. ${summary.carigerPlus60.toLocaleString()}</span></div>
+          <div>Cariger Amount &amp; ${escapeHtml(contPctText)}: <span style="color:#047857;">Rs. ${summary.carigerPlus60.toLocaleString()}</span></div>
           ${advNet !== 0 ? `<div>Advance / Return: <span style="color:#b45309;">Rs. ${advNet.toLocaleString()}</span></div>` : ""}
           <div>Net Payable: <span style="color:#b91c1c;">Rs. ${summary.netPayable.toLocaleString()}</span></div>
-          ${showHead40 ? `<div>Commission 40% (Head): <span style="color:#b91c1c;">Rs. ${summary.headComm40.toLocaleString()}</span></div>` : ""}
+          ${showHead40 ? `<div>Commission ${escapeHtml(headPctText)} (Head): <span style="color:#b91c1c;">Rs. ${summary.headComm40.toLocaleString()}</span></div>` : ""}
         </div>
       </div>
       <table style="width:100%; border-collapse:collapse; font-size:11px;">
@@ -17558,11 +18092,11 @@ function printContractorWagesSheet(selectedIndices = null, showHead40 = false) {
         <div style="margin-top:8px; border:1px solid #1e293b; background:#f8fafc; padding:7px 10px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:11px; font-weight:bold;">
           <span>Total Pcs: ${summary.totalPcs.toLocaleString()}</span>
           <span>Cariger (100%): Rs. ${summary.totalCarigerAmount.toLocaleString()}</span>
-          <span>60% Comm: Rs. ${summary.contractorComm60.toLocaleString()}</span>
-          <span>Gross (Cariger+60%): Rs. ${summary.carigerPlus60.toLocaleString()}</span>
+          <span>${escapeHtml(contPctText)} Comm: Rs. ${summary.contractorComm60.toLocaleString()}</span>
+          <span>Gross (Cariger+${escapeHtml(contPctText)}): Rs. ${summary.carigerPlus60.toLocaleString()}</span>
           <span>Adv / Return: Rs. ${advNet.toLocaleString()}</span>
           <span style="color:#b91c1c;">Net Payable: Rs. ${summary.netPayable.toLocaleString()}</span>
-          ${showHead40 ? `<span style="color:#b91c1c;">Head 40%: Rs. ${summary.headComm40.toLocaleString()}</span>` : ""}
+          ${showHead40 ? `<span style="color:#b91c1c;">Head ${escapeHtml(headPctText)}: Rs. ${summary.headComm40.toLocaleString()}</span>` : ""}
         </div>
       ` : ""}
     </div>

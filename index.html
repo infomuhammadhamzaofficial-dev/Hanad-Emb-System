@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=83">
+  <link rel="stylesheet" href="style.css?v=85">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -2279,6 +2279,12 @@
             <select class="app-select" id="filter-payment-contractor">
               <option value="">All Contractors</option>
             </select>
+
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-row-for-contractor"
+              style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); border-color: #059669; font-weight: 700; white-space: nowrap;"
+              title="Kisi bhi contractor ke styles ke paas nayi row add karein">
+              <span>➕</span> <span id="btn-add-row-contractor-label">Add for Contractor</span>
+            </button>
           </div>
         </div>
       </div>
@@ -2396,9 +2402,8 @@
               <h2 style="margin: 0; font-size: 1.2rem; font-weight: 800; letter-spacing: -0.01em;">
                 HAND EMBROIDERY WAGES &amp; COMMISSION SHEET
               </h2>
-              <p style="margin: 2px 0 0 0; font-size: 0.78rem; color: var(--text-muted);">
-                Time-period contractor sheets • Joint style splitting (2–6 contractors) • 60% Contractor &amp; 40% Head
-                Commission
+              <p id="wages-hero-subtitle" style="margin: 2px 0 0 0; font-size: 0.78rem; color: var(--text-muted);">
+                Time-period contractor sheets • Joint style splitting (2–6 contractors) • Custom Contractor &amp; Head Commission % per Period
               </p>
             </div>
           </div>
@@ -2472,6 +2477,30 @@
               </span>
             </div>
           </div>
+
+          <!-- Per-Contractor Period Commission Split Control -->
+          <div class="wages-period-comm-panel" id="wages-period-comm-panel" style="display: none;">
+            <div class="wages-period-comm-header">
+              <span id="wages-comm-panel-label">⚙️ Commission Split</span>
+              <span class="badge-tag amber inline" id="wages-comm-mixed-badge" style="display: none; font-size: 0.65rem;">
+                ⚠️ Rows mein alag % hai — Apply se sab ek ho jayengi
+              </span>
+            </div>
+            <div class="wages-period-comm-inputs">
+              <label class="wages-comm-field">
+                <span>Cont %</span>
+                <input type="number" id="wages-period-cont-pct" class="app-input wages-comm-pct-input" min="0" max="100" step="any" value="60">
+              </label>
+              <span class="wages-comm-slash">/</span>
+              <label class="wages-comm-field">
+                <span>Head %</span>
+                <input type="number" id="wages-period-head-pct" class="app-input wages-comm-pct-input" min="0" max="100" step="any" value="40">
+              </label>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-apply-wages-period-comm" style="font-weight: 800; height: 32px; padding: 0 0.75rem;">
+                ✓ Apply to Period
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Right Excel-Exact KPI Box -->
@@ -2487,9 +2516,9 @@
             <span class="wages-kpi-sub">Pcs × Karigar Rate (100%)</span>
           </div>
           <div class="wages-kpi-box">
-            <span class="wages-kpi-label">COMMISSION (TOTAL / 60%)</span>
+            <span class="wages-kpi-label" id="wages-kpi-comm-label">COMMISSION (TOTAL / 60%)</span>
             <strong class="wages-kpi-val" id="wages-kpi-comm-total">Rs. 0</strong>
-            <span class="wages-kpi-sub">60% Cont: <span id="wages-kpi-comm60">Rs. 0</span></span>
+            <span class="wages-kpi-sub"><span id="wages-kpi-comm-pct-sub">60% Cont:</span> <span id="wages-kpi-comm60">Rs. 0</span></span>
           </div>
           <div class="wages-kpi-box highlight-primary">
             <span class="wages-kpi-label">NET PAYABLE (AFTER ADV)</span>
@@ -2497,7 +2526,7 @@
             <span class="wages-kpi-sub" id="wages-kpi-net-sub">Gross: Rs. 0 • Adv: Rs. 0</span>
           </div>
           <div class="wages-kpi-box highlight-head">
-            <span class="wages-kpi-label">COMMISSION 40% (HEAD)</span>
+            <span class="wages-kpi-label" id="wages-kpi-head-label">COMMISSION 40% (HEAD)</span>
             <strong class="wages-kpi-val" id="wages-kpi-comm40">Rs. 0</strong>
             <span class="wages-kpi-sub">Contractor Head Share</span>
           </div>
@@ -3945,14 +3974,32 @@
           </div>
 
           <div class="form-grid-3" style="margin-top: 0.25rem;">
-            <div class="form-group" style="grid-column: span 3;">
+            <div class="form-group" style="grid-column: span 2;">
               <label for="payment-contractor">Contractor Name:</label>
               <input type="text" class="app-input" id="payment-contractor" list="contractors-datalist"
                 placeholder="e.g. IMTIAZ, ASIF, TOUSEEF" required>
             </div>
+            <div class="form-group" id="payment-insert-mode-group">
+              <label for="payment-insert-mode">📍 Row Placement:</label>
+              <select class="app-select" id="payment-insert-mode" style="font-weight: 700;">
+                <option value="after_contractor">📍 After Contractor's Styles</option>
+                <option value="after_row" style="display: none;">📌 Below Clicked Row</option>
+                <option value="end">⬇️ End of Sheet</option>
+                <option value="custom">🔢 Custom S.NO</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Hidden Sheet Period (Auto-linked to currently active/opened sheet) -->
+          <div id="payment-placement-bar" class="payment-placement-box" style="display: none;">
+            <span id="payment-placement-hint" style="font-size: 0.76rem; font-weight: 700; color: #10b981;"></span>
+            <label style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; margin: 0;">
+              <input type="checkbox" id="payment-keep-contractor" style="width: 14px; height: 14px; accent-color: #10b981;">
+              <span>Keep Contractor</span>
+            </label>
+          </div>
+
+          <!-- Hidden Sheet Period & Anchor Row (Auto-linked to currently active/opened sheet) -->
+          <input type="hidden" id="payment-after-entry-id" value="">
           <input type="hidden" id="payment-period-input" value="11-SEP-2026 TO 25-SEP-2026">
           <input type="hidden" id="payment-ship" value="">
 
@@ -5728,6 +5775,10 @@
             <strong id="split-disp-prod" style="font-family: var(--font-mono); color: #10b981;">0</strong>
           </div>
           <div>
+            <span class="split-info-label">OTHER REC (1x)</span>
+            <strong id="split-disp-other" style="font-family: var(--font-mono); color: #38bdf8;">0</strong>
+          </div>
+          <div>
             <span class="split-info-label">DEDUCTION (1x)</span>
             <strong id="split-disp-ded" style="font-family: var(--font-mono); color: #f43f5e;">0</strong>
           </div>
@@ -5737,9 +5788,14 @@
           </div>
         </div>
 
-        <!-- Default Quick Settings + Single Style Deduction Input -->
+        <!-- Default Quick Settings + Single Style Other Rec (1x) & Deduction (1x) Inputs -->
         <div
           style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: end; margin: 0.85rem 0; padding: 0.75rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+          <div class="form-group" style="margin-bottom: 0; min-width: 135px;">
+            <label style="font-size: 0.72rem; color: #38bdf8; font-weight: 800;">Other / Prev Rec Pcs (1x)</label>
+            <input type="number" min="0" class="app-input" id="split-style-other-rec-input" value="0"
+              style="border-color: rgba(56, 189, 248, 0.45); color: #38bdf8; font-weight: 800;">
+          </div>
           <div class="form-group" style="margin-bottom: 0; min-width: 120px;">
             <label style="font-size: 0.72rem; color: #f43f5e; font-weight: 800;">Style Deduction Pcs (1x)</label>
             <input type="number" min="0" class="app-input" id="split-style-deduction-input" value="0"
@@ -5780,10 +5836,9 @@
                 <th style="width: 105px;">Cont. Rate</th>
                 <th style="width: 105px;">Karigar Rate</th>
                 <th style="width: 85px; text-align: right;">Comm / Pc</th>
-                <th style="width: 90px;">Other Rec</th>
                 <th style="min-width: 155px;">Remarks</th>
                 <th style="text-align: right; min-width: 100px;">Cariger Amt</th>
-                <th style="text-align: right; min-width: 100px;">Comm (60%)</th>
+                <th style="text-align: right; min-width: 100px;" id="split-th-cont-comm">Cont Comm</th>
                 <th style="width: 48px;"></th>
               </tr>
             </thead>
@@ -6052,13 +6107,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=83"></script>
-  <script src="db.js?v=83"></script>
-  <script src="app.js?v=83"></script>
+  <script src="data.js?v=85"></script>
+  <script src="db.js?v=85"></script>
+  <script src="app.js?v=85"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=83').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=85').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
