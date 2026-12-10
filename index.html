@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=85">
+  <link rel="stylesheet" href="style.css?v=87">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -394,6 +394,14 @@
             <span class="tab-label">Work Distribution</span>
           </button>
 
+          <button class="nav-tab-btn" data-tab="pending-styles" id="nav-btn-pending-styles">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span class="tab-label">Pending Styles</span>
+          </button>
+
           <button class="nav-tab-btn" data-tab="payment-sheet" id="nav-btn-payment-sheet">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="2" y="5" width="20" height="14" rx="2"></rect>
@@ -540,6 +548,11 @@
       <button type="button" class="mobile-nav-item" data-tab="work-distribution" id="mobile-nav-btn-work-distribution">
         <span class="nav-item-icon">📑</span>
         <span class="nav-item-text">Work Distribution</span>
+      </button>
+
+      <button type="button" class="mobile-nav-item" data-tab="pending-styles" id="mobile-nav-btn-pending-styles">
+        <span class="nav-item-icon">⏳</span>
+        <span class="nav-item-text">Pending Styles</span>
       </button>
 
       <button type="button" class="mobile-nav-item" data-tab="payment-sheet" id="mobile-nav-btn-payment-sheet">
@@ -2035,6 +2048,156 @@
     </section>
 
     <!-- ============================================================== -->
+    <!-- TAB: PENDING STYLES & ZERO-CHALLAN TRACKER                     -->
+    <!-- ============================================================== -->
+    <section id="pending-styles-view" class="tab-view" role="region" aria-label="Pending Styles" aria-hidden="true">
+      <div class="view-toolbar">
+        <div>
+          <h2 style="font-size: 1.25rem; font-weight: 800; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span>⏳ Pending Styles &amp; Zero-Challan Tracker</span>
+            <span class="badge-tag inline" id="ps-kpi-count-badge">0 Pending</span>
+          </h2>
+          <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
+            Distribute huai styles jinki abhi receiving nahi hui, ya jo receive ho chukay hain lekin ek bhi pcs stock challan nahi hua — aur manual styles bhi add karein.
+          </p>
+        </div>
+
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <button class="btn btn-primary btn-sm" id="btn-open-ps-modal">
+            ⏳ + Add Manual Style
+          </button>
+
+          <button class="btn btn-secondary btn-sm" id="btn-export-ps-csv">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- Pending Styles KPI Cards -->
+      <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 1rem;">
+        <div class="kpi-card indigo">
+          <span class="kpi-label">Total Active Pending</span>
+          <div class="kpi-value" id="ps-kpi-total">0</div>
+          <span class="kpi-sub">Total styles awaiting action</span>
+        </div>
+        <div class="kpi-card rose">
+          <span class="kpi-label">Distributed • Not Received</span>
+          <div class="kpi-value" id="ps-kpi-not-received">0</div>
+          <span class="kpi-sub" id="ps-kpi-not-received-pcs">0 pcs awaiting receiving</span>
+        </div>
+        <div class="kpi-card cyan">
+          <span class="kpi-label">Arrived • 0 Stock Challan</span>
+          <div class="kpi-value" id="ps-kpi-no-challan">0</div>
+          <span class="kpi-sub" id="ps-kpi-no-challan-pcs">0 pcs on floor (0 dispatched)</span>
+        </div>
+        <div class="kpi-card emerald">
+          <span class="kpi-label">Manual Entries</span>
+          <div class="kpi-value" id="ps-kpi-manual">0</div>
+          <span class="kpi-sub" id="ps-kpi-manual-pcs">0 pcs manually tracked</span>
+        </div>
+      </div>
+
+      <!-- Filter and Search Toolbar -->
+      <div class="master-toolbar-panel" style="margin-bottom: 1rem;">
+        <div class="master-filter-row">
+          <div class="search-box">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              style="color: var(--text-muted)">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="ps-search-input" placeholder="Search Style Code, Contractor, Floor, Remarks..." autocomplete="off">
+          </div>
+
+          <div class="filter-group">
+            <select class="app-select" id="filter-ps-stage">
+              <option value="active">⏳ All Active Pending</option>
+              <option value="not_received">🔴 Distributed • Not Received Yet</option>
+              <option value="no_challan">📦 Arrived • 0 Stock Challan</option>
+              <option value="manual_only">✍️ Manual Entries Only</option>
+              <option value="resolved">✅ Resolved / Completed Manual</option>
+            </select>
+
+            <select class="app-select" id="filter-ps-category">
+              <option value="">All Categories</option>
+              <option value="Shirt">Shirt</option>
+              <option value="Dupatta">Dupatta</option>
+              <option value="Trouser">Trouser</option>
+              <option value="Gala">Gala</option>
+              <option value="Sleeve">Sleeve</option>
+            </select>
+
+            <select class="app-select" id="filter-ps-contractor">
+              <option value="">All Contractors</option>
+            </select>
+
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-ps-filters" title="Reset filters">
+              ✕ Reset
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Table Quick Navigation & Scroll Controls -->
+      <div class="table-scroll-toolbar">
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <span style="font-size: 0.775rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.45rem;">
+            <span style="color: var(--primary); font-size: 1rem;">↔️</span>
+            <span><strong>Horizontal Scroll:</strong> Use horizontal scrollbar below or side buttons to view columns</span>
+          </span>
+          <span id="ps-records-badge" class="table-records-badge">Showing all 0 records</span>
+        </div>
+        <div style="display: flex; gap: 0.4rem; align-items: center;">
+          <button type="button" class="btn btn-success btn-xs btn-open-table-whatsapp-img" data-sheet="pending_styles"
+            title="Export as WhatsApp Image"
+            style="font-weight: 700; background: #10b981; border-color: #059669; color: #fff; display: inline-flex; align-items: center; gap: 0.35rem;">
+            <span>📸</span> <span>WhatsApp Image</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs btn-table-scroll"
+            data-target="#container-pending-styles-table" data-dir="-1" title="Scroll Left">
+            ◀ Scroll Left
+          </button>
+          <button type="button" class="btn btn-secondary btn-xs btn-table-scroll"
+            data-target="#container-pending-styles-table" data-dir="1" title="Scroll Right">
+            Scroll Right ▶
+          </button>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-responsive" id="container-pending-styles-table">
+          <table class="master-table" id="table-pending-styles">
+            <thead>
+              <tr class="column-header">
+                <th style="width: 48px; text-align: center;">SR</th>
+                <th>PENDING STAGE</th>
+                <th>STYLE CODE</th>
+                <th>CATEGORY</th>
+                <th>CONTRACTOR</th>
+                <th>DATE / FLOOR</th>
+                <th style="text-align: right;">DIST / CUT QTY</th>
+                <th style="text-align: right; background: rgba(14, 165, 233, 0.1);">RECEIVED QTY</th>
+                <th style="text-align: right; background: rgba(244, 63, 94, 0.08);">STOCK CHALLAN</th>
+                <th>REMARKS</th>
+                <th style="width: 175px; text-align: center;">ACTION</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-pending-styles">
+              <!-- Dynamically populated -->
+            </tbody>
+            <tfoot id="tfoot-pending-styles" style="font-weight: 800; background: var(--bg-card-hover);">
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== -->
     <!-- TAB: PAYMENT & DEDUCTION MANAGEMENT SHEET                      -->
     <!-- (Image Entries, Cutoff Deductions, Dorie & Floor Challans)    -->
     <!-- ============================================================== -->
@@ -2929,6 +3092,7 @@
             <option value="receiving">📥 Receiving Challans (Inward)</option>
             <option value="dispatch">📤 Dispatch Challans (Outward)</option>
             <option value="designer_sample">🎨 Designer Pcs / Samples</option>
+            <option value="pending_manual">⏳ Pending Styles (Manual)</option>
             <option value="master">📦 Master Inventory Styles</option>
             <option value="final_style">📋 Daily Final Sheet Rows</option>
             <option value="distribution">📑 Work Distribution</option>
@@ -3355,6 +3519,128 @@
   </div>
 
   <!-- ============================================================== -->
+  <!-- MODAL: ADD / EDIT MANUAL PENDING STYLE                         -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-pending-style">
+    <div class="modal-card" style="max-width: 680px;">
+      <div class="modal-header">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+            <h2 id="modal-ps-title" style="margin: 0;">⏳ Add Manual Pending Style</h2>
+            <span id="ps-modal-saved-badge" style="display: none;"></span>
+          </div>
+          <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;">
+            Pending styles table mein koi bhi style manually add ya update karein (Auto-sync with Neon Cloud).
+          </p>
+        </div>
+        <button class="btn btn-secondary btn-icon" onclick="closeModal('modal-pending-style')">✕</button>
+      </div>
+
+      <form id="form-pending-style">
+        <input type="hidden" id="ps-entry-id" value="">
+
+        <div class="modal-body">
+          <div id="ps-modal-alert"
+            style="display: none; padding: 0.75rem 1rem; border-radius: var(--radius-md); margin-bottom: 1rem; font-size: 0.85rem; font-weight: 600;">
+          </div>
+
+          <div id="ps-live-system-hint"
+            style="display: none; padding: 0.6rem 0.85rem; border-radius: var(--radius-sm); margin-bottom: 0.9rem; font-size: 0.78rem; font-weight: 600; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: #38bdf8;">
+          </div>
+
+          <!-- Row 1: Date | Style Code | Category -->
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="ps-entry-date">Date *:</label>
+              <input type="date" class="app-input" id="ps-entry-date" required
+                onclick="this.showPicker && this.showPicker()">
+            </div>
+
+            <div class="form-group">
+              <label for="ps-entry-style" style="color: var(--primary); font-weight: 700;">Style Code *:</label>
+              <input type="text" class="app-input" id="ps-entry-style" required placeholder="e.g. JLS-27-001"
+                list="styles-master-datalist" autocomplete="off">
+            </div>
+
+            <div class="form-group">
+              <label for="ps-entry-item">Category *:</label>
+              <select class="app-select" id="ps-entry-item" required>
+                <option value="Shirt">Shirt</option>
+                <option value="Dupatta">Dupatta</option>
+                <option value="Trouser">Trouser</option>
+                <option value="Gala">Gala</option>
+                <option value="Sleeve">Sleeve</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Row 2: Contractor | Qty | Pending Stage -->
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="ps-entry-contractor">Contractor Name:</label>
+              <input type="text" class="app-input" id="ps-entry-contractor" list="contractors-datalist"
+                placeholder="e.g. Imtiaz, Asif" autocomplete="off">
+            </div>
+
+            <div class="form-group">
+              <label for="ps-entry-qty" style="color: #38bdf8; font-weight: 700;">Qty (Pcs):</label>
+              <input type="number" class="app-input" id="ps-entry-qty" min="0" value="0" placeholder="e.g. 200">
+            </div>
+
+            <div class="form-group">
+              <label for="ps-entry-stage" style="font-weight: 700;">Pending Stage *:</label>
+              <select class="app-select" id="ps-entry-stage" required>
+                <option value="not_received">🔴 Not Received Yet (Abhi Aya Nahi)</option>
+                <option value="no_challan">📦 Arrived • 0 Stock Challan</option>
+                <option value="manual_hold">✍️ Manual Pending / Follow-up</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Row 3: Floor | Remarks -->
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="ps-entry-floor">Floor (Optional):</label>
+              <input type="text" class="app-input" id="ps-entry-floor" placeholder="e.g. 2, 3, 3B, 4">
+            </div>
+
+            <div class="form-group">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; gap: 0.4rem;">
+                <label for="ps-entry-remarks" style="margin-bottom: 0;">Remarks:</label>
+                <div style="display: flex; gap: 0.3rem; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-secondary btn-xs"
+                    onclick="document.getElementById('ps-entry-remarks').value = 'Abhi Receiving Nahi Hui'">
+                    Not Received
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-xs"
+                    onclick="document.getElementById('ps-entry-remarks').value = 'Stock Challan Pending'">
+                    No Challan
+                  </button>
+                </div>
+              </div>
+              <input type="text" class="app-input" id="ps-entry-remarks"
+                placeholder="e.g. Cutting se pending, Adda par chal raha hai...">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer"
+          style="justify-content: space-between; flex-direction: row-reverse; flex-wrap: wrap; gap: 0.5rem;">
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" id="btn-ps-save-close" style="font-weight: 700;">
+              ✓ Save &amp; Close
+            </button>
+            <button type="submit" class="btn btn-primary" id="btn-ps-save-next" style="font-weight: 700;">
+              ✓ Save &amp; Add Next
+            </button>
+          </div>
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-pending-style')">Close</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
   <!-- MODAL: ADD / EDIT CONTRACTOR                                  -->
   <!-- ============================================================== -->
   <div class="modal-backdrop" id="modal-contractor">
@@ -3753,6 +4039,10 @@
               <label class="perm-checkbox-card">
                 <input type="checkbox" id="perm-tab-dist" checked>
                 <span>📋 Work Distribution</span>
+              </label>
+              <label class="perm-checkbox-card">
+                <input type="checkbox" id="perm-tab-pending-styles" checked>
+                <span>⏳ Pending Styles</span>
               </label>
               <label class="perm-checkbox-card">
                 <input type="checkbox" id="perm-tab-payment" checked>
@@ -5226,6 +5516,7 @@
                 <option value="payment">Rate Approval / Payment Sheet</option>
                 <option value="receiving">Inward Receiving Log</option>
                 <option value="dispatch">Outward Dispatch Log</option>
+                <option value="pending_styles">Pending Styles &amp; Zero-Challan</option>
                 <option value="master">Master Inventory & Styles</option>
               </select>
             </div>
@@ -6107,13 +6398,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=85"></script>
-  <script src="db.js?v=85"></script>
-  <script src="app.js?v=85"></script>
+  <script src="data.js?v=87"></script>
+  <script src="db.js?v=87"></script>
+  <script src="app.js?v=87"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=85').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=87').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

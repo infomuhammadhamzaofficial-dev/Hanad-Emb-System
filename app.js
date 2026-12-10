@@ -23,6 +23,8 @@ function initApp() {
   try { initDispatchLogView(); } catch (e) { console.error("Dispatch Log init error:", e); }
   try { initDesignerSamplesView(); } catch (e) { console.error("Designer Samples init error:", e); }
   try { initDesignerSampleModal(); } catch (e) { console.error("Designer Modal init error:", e); }
+  try { initPendingStylesView(); } catch (e) { console.error("Pending Styles init error:", e); }
+  try { initPendingStyleModal(); } catch (e) { console.error("Pending Style Modal init error:", e); }
   try { initFinalStyleView(); } catch (e) { console.error("Final Style init error:", e); }
   try { initContractorsView(); } catch (e) { console.error("Contractors init error:", e); }
   try { initPaymentSheetView(); } catch (e) { console.error("Payment Sheet init error:", e); }
@@ -54,7 +56,7 @@ function initApp() {
       if (canAccessSavedTab) {
         targetInitialTab = savedTab;
       } else if (!window.db.canUserAccessTab("dashboard", currentUser)) {
-        const tabs = ["master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "work-distribution", "payment-sheet", "contractor-wages", "contractors"];
+        const tabs = ["master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "work-distribution", "pending-styles", "payment-sheet", "contractor-wages", "contractors"];
         const allowed = tabs.find(t => window.db.canUserAccessTab(t.replace(/-/g, '_'), currentUser));
         targetInitialTab = allowed || "master-inventory";
       }
@@ -403,6 +405,17 @@ function initNavigation() {
     });
   });
 
+  // Allow vertical mouse-wheel scrolling to smoothly scroll overflowed nav tabs horizontally
+  const mainNavTabs = document.getElementById("main-nav-tabs");
+  if (mainNavTabs) {
+    mainNavTabs.addEventListener("wheel", (e) => {
+      if (mainNavTabs.scrollWidth > mainNavTabs.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        mainNavTabs.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+  }
+
   const neonPill = document.getElementById("neon-quick-status");
   if (neonPill) {
     neonPill.addEventListener("click", () => switchTab("neon-sync"));
@@ -482,6 +495,7 @@ const dirtyViews = new Set([
   "receiving-log",
   "dispatch-log",
   "designer-samples",
+  "pending-styles",
   "final-style",
   "contractors",
   "work-distribution",
@@ -493,7 +507,7 @@ function markViewsDirty(tabId = null) {
   if (tabId) {
     dirtyViews.add(tabId);
   } else {
-    ["dashboard", "master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "contractors", "work-distribution", "payment-sheet", "contractor-wages", "trash"].forEach(t => dirtyViews.add(t));
+    ["dashboard", "master-inventory", "receiving-log", "dispatch-log", "designer-samples", "pending-styles", "final-style", "contractors", "work-distribution", "payment-sheet", "contractor-wages", "trash"].forEach(t => dirtyViews.add(t));
   }
 }
 
@@ -512,6 +526,7 @@ function renderTargetView(tabId) {
     else if (tabId === "receiving-log") renderReceivingLog();
     else if (tabId === "dispatch-log") renderDispatchLog();
     else if (tabId === "designer-samples") renderDesignerSamples();
+    else if (tabId === "pending-styles") renderPendingStylesView();
     else if (tabId === "final-style") {
       const curDate = window.db.getReportDate();
       if (typeof window.db.loadFinalStylesForDate === "function") {
@@ -559,7 +574,13 @@ function switchTab(tabId) {
   } catch (e) { }
 
   document.querySelectorAll(".nav-tab-btn").forEach(b => {
-    b.classList.toggle("active", b.getAttribute("data-tab") === tabId);
+    const isActive = b.getAttribute("data-tab") === tabId;
+    b.classList.toggle("active", isActive);
+    if (isActive && typeof b.scrollIntoView === "function") {
+      try {
+        b.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+      } catch (e) { }
+    }
   });
 
   document.querySelectorAll(".mobile-nav-item").forEach(item => {
@@ -578,6 +599,7 @@ function switchTab(tabId) {
     "designer-samples": "🎨 Designer Pcs",
     "final-style": "📋 Daily Sheet",
     "work-distribution": "📑 Work Distribution",
+    "pending-styles": "⏳ Pending Styles",
     "payment-sheet": "💰 Payment Sheet",
     "contractor-wages": "🧮 Wages & Split",
     "contractors": "👥 Contractors Hub",
@@ -641,7 +663,7 @@ function renderAll(forceAll = false) {
   const currentTab = getActiveTabId();
 
   if (forceAll) {
-    ["dashboard", "master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "contractors", "work-distribution", "payment-sheet", "contractor-wages", "trash"].forEach(t => {
+    ["dashboard", "master-inventory", "receiving-log", "dispatch-log", "designer-samples", "pending-styles", "final-style", "contractors", "work-distribution", "payment-sheet", "contractor-wages", "trash"].forEach(t => {
       renderTargetView(t);
     });
   } else {
@@ -2816,6 +2838,656 @@ function exportDesignerSamplesToCSV() {
 }
 
 // -------------------------------------------------------------
+// TAB: PENDING STYLES & ZERO-CHALLAN TRACKER
+// Shows:
+// 1) Distributed styles with 0 receiving entry yet
+// 2) Received styles with 0 pcs stock dispatch challan yet
+// 3) Manually added pending styles
+// -------------------------------------------------------------
+function initPendingStylesView() {
+  const searchInput = document.getElementById("ps-search-input");
+  const stageFilter = document.getElementById("filter-ps-stage");
+  const catFilter = document.getElementById("filter-ps-category");
+  const contFilter = document.getElementById("filter-ps-contractor");
+  const resetBtn = document.getElementById("btn-clear-ps-filters");
+
+  const debouncedRenderPs = debounce(() => renderPendingStylesView(), 120);
+
+  if (searchInput) {
+    searchInput.addEventListener("input", () => debouncedRenderPs());
+  }
+  [stageFilter, catFilter, contFilter].forEach(el => {
+    if (el) el.addEventListener("change", () => renderPendingStylesView());
+  });
+
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (searchInput) searchInput.value = "";
+      if (stageFilter) stageFilter.value = "active";
+      if (catFilter) catFilter.value = "";
+      if (contFilter) contFilter.value = "";
+      renderPendingStylesView();
+    });
+  }
+
+  document.getElementById("btn-open-ps-modal")?.addEventListener("click", () => {
+    openPendingStyleModal(null);
+  });
+
+  document.getElementById("btn-export-ps-csv")?.addEventListener("click", exportPendingStylesToCSV);
+}
+
+function populatePendingContractorFilter(pipelineRows = []) {
+  const select = document.getElementById("filter-ps-contractor");
+  if (!select) return;
+  const curVal = select.value;
+  const reg = (window.db && window.db.getContractors) ? window.db.getContractors().map(c => c.name).filter(Boolean) : [];
+  const rowConts = pipelineRows.map(r => r.contractor_name).filter(c => c && c !== "-" && c.toLowerCase() !== "unassigned");
+  const unique = [...new Set([...reg, ...rowConts].map(n => toProperCase(n.trim())))].filter(Boolean).sort();
+  select.innerHTML = `<option value="">All Contractors</option>` +
+    unique.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+  if (curVal && unique.some(n => n.toLowerCase() === curVal.toLowerCase())) {
+    const match = unique.find(n => n.toLowerCase() === curVal.toLowerCase());
+    select.value = match || curVal;
+  } else {
+    select.value = "";
+  }
+}
+
+function getFilteredPendingStyles() {
+  const searchQuery = (document.getElementById("ps-search-input")?.value || "").toLowerCase().trim();
+  const stageVal = document.getElementById("filter-ps-stage")?.value || "active";
+  const catVal = (document.getElementById("filter-ps-category")?.value || "").toLowerCase().trim();
+  const contVal = (document.getElementById("filter-ps-contractor")?.value || "").toLowerCase().trim();
+  const isFilterActive = Boolean(searchQuery || (stageVal && stageVal !== "active") || catVal || contVal);
+
+  const allRows = (window.db && typeof window.db.getPendingStylesPipeline === "function")
+    ? window.db.getPendingStylesPipeline()
+    : [];
+
+  const filtered = allRows.filter(item => {
+    if (stageVal === "active") {
+      if (item.stage === "resolved" || item.is_resolved) return false;
+    } else if (stageVal === "not_received") {
+      if (item.stage !== "not_received") return false;
+    } else if (stageVal === "no_challan") {
+      if (item.stage !== "no_challan") return false;
+    } else if (stageVal === "manual_only") {
+      if (!item.is_manual || item.is_resolved) return false;
+    } else if (stageVal === "resolved") {
+      if (!item.is_resolved && item.stage !== "resolved") return false;
+    }
+
+    const qMatch = !searchQuery ||
+      (item.style_code || "").toLowerCase().includes(searchQuery) ||
+      (item.category || "").toLowerCase().includes(searchQuery) ||
+      (item.contractor_name || "").toLowerCase().includes(searchQuery) ||
+      (item.floor || "").toLowerCase().includes(searchQuery) ||
+      (item.ref_date || "").toLowerCase().includes(searchQuery) ||
+      (item.challan_rec || "").toLowerCase().includes(searchQuery) ||
+      (item.remarks || "").toLowerCase().includes(searchQuery);
+
+    const catMatch = !catVal || (item.category || "").toLowerCase() === catVal;
+    const contMatch = !contVal || (item.contractor_name || "").toLowerCase().includes(contVal);
+
+    return qMatch && catMatch && contMatch;
+  });
+
+  return { list: filtered, allRows, isFilterActive };
+}
+
+function getPendingStageBadgeHtml(item) {
+  let mainBadge = "";
+  if (item.stage === "not_received") {
+    mainBadge = `<span class="badge-tag ps-stage-not-received">🔴 Not Received Yet</span>`;
+  } else if (item.stage === "no_challan") {
+    mainBadge = `<span class="badge-tag ps-stage-no-challan">📦 0 Stock Challan</span>`;
+  } else if (item.stage === "dispatched_ready") {
+    mainBadge = `<span class="badge-tag ps-stage-dispatched">✅ Challan Sent (${(item.dispatch_qty || 0).toLocaleString()})</span>`;
+  } else if (item.stage === "resolved") {
+    mainBadge = `<span class="badge-tag ps-stage-resolved">✓ Resolved</span>`;
+  } else {
+    mainBadge = `<span class="badge-tag ps-stage-manual-hold">⏳ Pending Follow-up</span>`;
+  }
+
+  const manualChip = item.is_manual
+    ? `<span class="badge-tag ps-source-manual" title="Manually added in Pending Styles">✍️ Manual</span>`
+    : "";
+
+  return `<div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">${mainBadge}${manualChip}</div>`;
+}
+
+function renderPendingStylesView() {
+  const tbody = document.getElementById("tbody-pending-styles");
+  const tfoot = document.getElementById("tfoot-pending-styles");
+  if (!tbody) return;
+
+  const canCreate = window.db.canUserPerformAction("can_create");
+  const canEdit = window.db.canUserPerformAction("can_edit");
+  const canDelete = window.db.canUserPerformAction("can_delete");
+
+  const { list, allRows, isFilterActive } = getFilteredPendingStyles();
+  populatePendingContractorFilter(allRows);
+
+  const activeItems = allRows.filter(r => !r.is_resolved && r.stage !== "resolved");
+  const notRecItems = activeItems.filter(r => r.stage === "not_received");
+  const noChallanItems = activeItems.filter(r => r.stage === "no_challan");
+  const manualItems = activeItems.filter(r => r.is_manual);
+
+  const notRecPcs = notRecItems.reduce((s, r) => s + (Number(r.expected_qty) || 0), 0);
+  const noChallanPcs = noChallanItems.reduce((s, r) => s + (Number(r.received_qty) || 0), 0);
+  const manualPcs = manualItems.reduce((s, r) => s + (Number(r.manual_qty || r.expected_qty) || 0), 0);
+
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  setTxt("ps-kpi-total", activeItems.length.toLocaleString());
+  setTxt("ps-kpi-not-received", notRecItems.length.toLocaleString());
+  setTxt("ps-kpi-not-received-pcs", `${notRecPcs.toLocaleString()} pcs awaiting receiving`);
+  setTxt("ps-kpi-no-challan", noChallanItems.length.toLocaleString());
+  setTxt("ps-kpi-no-challan-pcs", `${noChallanPcs.toLocaleString()} pcs received (0 dispatched)`);
+  setTxt("ps-kpi-manual", manualItems.length.toLocaleString());
+  setTxt("ps-kpi-manual-pcs", `${manualPcs.toLocaleString()} pcs manually tracked`);
+  setTxt("ps-kpi-count-badge", `${activeItems.length} Pending`);
+
+  const badgeEl = document.getElementById("ps-records-badge");
+  if (badgeEl) {
+    badgeEl.textContent = isFilterActive
+      ? `Filtered: ${list.length} of ${allRows.length} styles`
+      : `Showing all ${list.length} records`;
+  }
+
+  if (list.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="11" style="text-align: center; padding: 2.75rem 1.25rem; color: var(--text-muted);">
+          <div style="font-size: 2rem; margin-bottom: 0.45rem;">✅</div>
+          <div style="font-weight: 700; font-size: 1rem; color: var(--text-main); margin-bottom: 0.25rem;">
+            ${isFilterActive ? "No matching pending styles found" : "Sab distributed & received styles ka stock challan ho chuka hai!"}
+          </div>
+          <p style="font-size: 0.82rem; margin-bottom: 1rem;">
+            ${isFilterActive ? "Try adjusting your search or filter selections." : "Koi bhi distributed style receiving ke bagair ya 0 stock challan ke sath pending nahi hai. Aap '+ Add Manual Style' se manual style bhi add kar sakte hain."}
+          </p>
+          ${canCreate ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPendingStyleModal(null)">⏳ + Add Manual Style</button>` : ""}
+        </td>
+      </tr>
+    `;
+    if (tfoot) tfoot.innerHTML = "";
+    return;
+  }
+
+  let sumExpected = 0;
+  let sumReceived = 0;
+  let sumDispatched = 0;
+
+  tbody.innerHTML = list.map((item, idx) => {
+    const expQty = Number(item.expected_qty) || 0;
+    const recQty = Number(item.received_qty) || 0;
+    const disQty = Number(item.dispatch_qty) || 0;
+
+    sumExpected += expQty;
+    sumReceived += recQty;
+    sumDispatched += disQty;
+
+    const dateFloorHtml = `
+      <div style="display: flex; flex-direction: column; gap: 2px;">
+        <span style="font-size: 0.78rem; color: var(--text-muted); white-space: nowrap;">${escapeHtml(item.ref_date || "-")}</span>
+        ${item.floor ? `<span class="badge-tag inline" style="font-size: 0.66rem; padding: 1px 5px; width: fit-content;">Fl: ${escapeHtml(item.floor)}</span>` : ""}
+        ${item.challan_rec ? `<span style="font-size: 0.68rem; font-family: var(--font-mono); color: #38bdf8;">CH: ${escapeHtml(item.challan_rec)}</span>` : ""}
+      </div>
+    `;
+
+    const disCellHtml = disQty > 0
+      ? `<span style="color: #10b981; font-weight: 800;">${disQty.toLocaleString()}</span>`
+      : `<span class="balance-highlight-pink" style="padding: 2px 8px; border-radius: 4px; font-weight: 800;">0</span>`;
+
+    const safeCodeAttr = escapeHtml(item.style_code).replace(/'/g, "\\'");
+    const safeCatAttr = escapeHtml(item.category).replace(/'/g, "\\'");
+    const safeContAttr = escapeHtml(item.contractor_name || "").replace(/'/g, "\\'");
+
+    const quickFlowBtn = (!item.is_resolved && disQty === 0 && canCreate)
+      ? (recQty === 0
+        ? `<button type="button" class="btn btn-secondary btn-sm" style="color: #38bdf8; padding: 2px 7px; font-size: 0.74rem;" onclick="openPendingQuickReceiveOrDispatch('${safeCodeAttr}', '${safeCatAttr}', 'receiving', '${safeContAttr}', ${expQty})" title="Record Inward Receiving Challan">📥 Rec</button>`
+        : `<button type="button" class="btn btn-secondary btn-sm" style="color: #10b981; padding: 2px 7px; font-size: 0.74rem;" onclick="openPendingQuickReceiveOrDispatch('${safeCodeAttr}', '${safeCatAttr}', 'dispatch', '${safeContAttr}', ${item.cut_qty || expQty})" title="Create Stock Dispatch Challan">📤 Dis</button>`)
+      : "";
+
+    const manualControlsHtml = item.manual_id
+      ? `
+        ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" style="color: var(--primary); padding: 2px 7px; font-size: 0.74rem;" onclick="openPendingStyleModal(${item.manual_id})" title="Edit manual entry">✏️</button>` : ""}
+        ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" style="color: ${item.is_resolved ? '#f59e0b' : '#10b981'}; padding: 2px 7px; font-size: 0.74rem;" onclick="togglePendingManualResolvedAction(${item.manual_id})" title="${item.is_resolved ? 'Reopen as Pending' : 'Mark Resolved / Done'}">${item.is_resolved ? '↩️' : '✓'}</button>` : ""}
+        ${canDelete ? `<button type="button" class="btn btn-secondary btn-sm" style="color: var(--accent-rose); padding: 2px 7px; font-size: 0.74rem;" onclick="deletePendingManualAction(${item.manual_id})" title="Move manual entry to Trash">✕</button>` : ""}
+      `
+      : "";
+
+    return `
+      <tr>
+        <td style="text-align: center; font-weight: 700; color: var(--text-muted); font-family: var(--font-mono);">${idx + 1}</td>
+        <td>${getPendingStageBadgeHtml(item)}</td>
+        <td style="cursor: pointer;" onclick="runSmartStyleAudit('${safeCodeAttr}', '${safeCatAttr}', true)" title="Click to audit style">
+          <span class="style-code-badge">${escapeHtml(item.style_code)}</span>
+        </td>
+        <td><span class="badge-tag inline">${escapeHtml(item.category)}</span></td>
+        <td>
+          <span class="contractor-tag">
+            <span class="avatar-dot"></span>
+            ${escapeHtml(item.contractor_name || "Unassigned")}
+          </span>
+        </td>
+        <td>${dateFloorHtml}</td>
+        <td style="text-align: right; font-family: var(--font-mono); font-weight: 700;">${expQty > 0 ? expQty.toLocaleString() : "-"}</td>
+        <td class="cell-rec-qty" style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: ${recQty > 0 ? '#38bdf8' : 'var(--text-muted)'};">${recQty.toLocaleString()}</td>
+        <td style="text-align: right; font-family: var(--font-mono);">${disCellHtml}</td>
+        <td style="font-size: 0.78rem; color: var(--text-muted); max-width: 220px;">${escapeHtml(item.remarks || "-")}</td>
+        <td style="text-align: center; white-space: nowrap;">
+          <div style="display: flex; gap: 4px; justify-content: center; align-items: center;">
+            ${quickFlowBtn}
+            ${manualControlsHtml}
+            ${!quickFlowBtn && !manualControlsHtml ? `<span style="color: var(--text-faint); font-size: 0.74rem;">Auto</span>` : ""}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  if (tfoot) {
+    tfoot.innerHTML = `
+      <tr>
+        <td colspan="6" style="text-align: right; text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.8rem; padding: 0.85rem 1rem;">
+          Filtered Totals (${list.length} Styles):
+        </td>
+        <td style="text-align: right; font-family: var(--font-mono); font-weight: 800;">${sumExpected.toLocaleString()}</td>
+        <td class="cell-rec-qty" style="text-align: right; font-family: var(--font-mono); font-weight: 800;">${sumReceived.toLocaleString()}</td>
+        <td style="text-align: right; font-family: var(--font-mono); font-weight: 800;">${sumDispatched.toLocaleString()}</td>
+        <td colspan="2"></td>
+      </tr>
+    `;
+  }
+}
+
+function showPendingStyleModalAlert(msg, type = "error") {
+  const box = document.getElementById("ps-modal-alert");
+  if (!box) return;
+  box.style.display = "block";
+  if (type === "error") {
+    box.style.background = "rgba(244, 63, 94, 0.15)";
+    box.style.border = "1px solid #f43f5e";
+    box.style.color = "#fda4af";
+  } else {
+    box.style.background = "rgba(16, 185, 129, 0.15)";
+    box.style.border = "1px solid #10b981";
+    box.style.color = "#34d399";
+  }
+  box.textContent = msg;
+}
+
+function updatePendingModalLiveHint() {
+  const hintEl = document.getElementById("ps-live-system-hint");
+  const styleVal = (document.getElementById("ps-entry-style")?.value || "").trim().toUpperCase();
+  const catVal = (document.getElementById("ps-entry-item")?.value || "Shirt").trim();
+  const idVal = (document.getElementById("ps-entry-id")?.value || "").trim();
+
+  if (!hintEl) return;
+  if (!styleVal || styleVal.length < 2) {
+    hintEl.style.display = "none";
+    return;
+  }
+
+  const distList = window.db.getWorkDistribution ? window.db.getWorkDistribution() : [];
+  const recLogs = window.db.getReceivingLogs ? window.db.getReceivingLogs() : [];
+  const disLogs = window.db.getDispatchLogs ? window.db.getDispatchLogs() : [];
+  const master = window.db.findMasterByStyleAndCategory ? window.db.findMasterByStyleAndCategory(styleVal, catVal) : null;
+
+  const sLow = styleVal.toLowerCase();
+  const cLow = catVal.toLowerCase();
+
+  const distMatches = distList.filter(w =>
+    (w.style_code || "").trim().toLowerCase() === sLow &&
+    ((w.item || "SHIRT").trim().toLowerCase() === cLow)
+  );
+  const recMatches = recLogs.filter(r =>
+    (r.style_code || "").trim().toLowerCase() === sLow &&
+    ((r.category || "Shirt").trim().toLowerCase() === cLow)
+  );
+  const disMatches = disLogs.filter(d =>
+    (d.style_code || "").trim().toLowerCase() === sLow &&
+    ((d.category || "Shirt").trim().toLowerCase() === cLow)
+  );
+
+  const distQty = distMatches.reduce((s, w) => s + (Number(w.pcs_qty) || 0), 0);
+  const recQty = Math.max(
+    recMatches.reduce((s, r) => s + (parseInt(r.received_qty, 10) || 0), 0),
+    master ? (parseInt(master.received_qty, 10) || 0) : 0
+  );
+  const disQty = Math.max(
+    disMatches.reduce((s, d) => s + (parseInt(d.dispatch_qty, 10) || parseInt(d.dispatch_from_hemb, 10) || 0), 0),
+    master ? (parseInt(master.dispatch_from_hemb, 10) || 0) : 0
+  );
+
+  if (!idVal) {
+    const contInp = document.getElementById("ps-entry-contractor");
+    const qtyInp = document.getElementById("ps-entry-qty");
+    const floorInp = document.getElementById("ps-entry-floor");
+    const stageSel = document.getElementById("ps-entry-stage");
+
+    const distInfo = window.db.getContractorForStyle ? window.db.getContractorForStyle(styleVal, catVal) : null;
+    if (contInp && !contInp.value.trim() && distInfo && distInfo.contractor_name) {
+      contInp.value = toProperCase(distInfo.contractor_name);
+    }
+    if (qtyInp && (!qtyInp.value || Number(qtyInp.value) === 0)) {
+      const autoQty = distQty || (master ? (parseInt(master.cut_qty, 10) || 0) : 0);
+      if (autoQty > 0) qtyInp.value = autoQty;
+    }
+    if (floorInp && !floorInp.value.trim() && distInfo && distInfo.floor) {
+      floorInp.value = distInfo.floor;
+    }
+    if (stageSel) {
+      if (recQty > 0 && disQty === 0) stageSel.value = "no_challan";
+      else if (distMatches.length > 0 && recQty === 0) stageSel.value = "not_received";
+    }
+  }
+
+  if (distMatches.length > 0 || recQty > 0 || disQty > 0) {
+    hintEl.style.display = "block";
+    hintEl.textContent = `📌 Live System Record (${styleVal} [${catVal}]): Distributed: ${distQty.toLocaleString()} pcs • Received: ${recQty.toLocaleString()} pcs • Dispatched: ${disQty.toLocaleString()} pcs`;
+  } else {
+    hintEl.style.display = "block";
+    hintEl.textContent = `✍️ "${styleVal} [${catVal}]" abhi system logs mein nahi hai — yeh Manual entry ke taur par save hoga.`;
+  }
+}
+
+function openPendingStyleModal(id = null) {
+  const permAction = id ? "can_edit" : "can_create";
+  if (!window.db.canUserPerformAction(permAction)) {
+    showToast(`Permission Denied: You do not have permission to ${id ? "edit" : "create"} pending style entries.`, "error");
+    return;
+  }
+
+  populateDropdowns();
+
+  const alertBox = document.getElementById("ps-modal-alert");
+  if (alertBox) alertBox.style.display = "none";
+  const savedBadge = document.getElementById("ps-modal-saved-badge");
+  if (savedBadge) savedBadge.style.display = "none";
+  const hintEl = document.getElementById("ps-live-system-hint");
+  if (hintEl) hintEl.style.display = "none";
+
+  const idInput = document.getElementById("ps-entry-id");
+  const dateInput = document.getElementById("ps-entry-date");
+  const styleInput = document.getElementById("ps-entry-style");
+  const itemSelect = document.getElementById("ps-entry-item");
+  const contInput = document.getElementById("ps-entry-contractor");
+  const qtyInput = document.getElementById("ps-entry-qty");
+  const stageSelect = document.getElementById("ps-entry-stage");
+  const floorInput = document.getElementById("ps-entry-floor");
+  const remarksInput = document.getElementById("ps-entry-remarks");
+  const titleEl = document.getElementById("modal-ps-title");
+  const saveNextBtn = document.getElementById("btn-ps-save-next");
+  const saveCloseBtn = document.getElementById("btn-ps-save-close");
+
+  const todayStr = new Date().toISOString().split("T")[0];
+
+  if (id) {
+    const item = window.db.getPendingManualEntries().find(p => Number(p.id) === Number(id));
+    if (!item) return;
+    if (titleEl) titleEl.textContent = `✏️ Edit Manual Pending Style (#${item.sr_no || item.id})`;
+    if (idInput) idInput.value = item.id;
+    if (dateInput) dateInput.value = item.entry_date || todayStr;
+    if (styleInput) styleInput.value = (item.style_code || "").toUpperCase();
+    if (itemSelect) itemSelect.value = item.category || "Shirt";
+    if (contInput) contInput.value = item.contractor_name || "";
+    if (qtyInput) qtyInput.value = parseInt(item.qty, 10) || 0;
+    if (stageSelect) stageSelect.value = item.pending_stage || "not_received";
+    if (floorInput) floorInput.value = item.floor || "";
+    if (remarksInput) remarksInput.value = item.remarks || "";
+    if (saveNextBtn) saveNextBtn.style.display = "none";
+    if (saveCloseBtn) saveCloseBtn.textContent = "✓ Update Entry";
+    updatePendingModalLiveHint();
+  } else {
+    if (titleEl) titleEl.textContent = "⏳ Add Manual Pending Style";
+    if (idInput) idInput.value = "";
+    if (dateInput) dateInput.value = todayStr;
+    if (styleInput) styleInput.value = "";
+    if (itemSelect) itemSelect.value = "Shirt";
+    if (contInput) contInput.value = "";
+    if (qtyInput) qtyInput.value = 0;
+    if (stageSelect) stageSelect.value = "not_received";
+    if (floorInput) floorInput.value = "";
+    if (remarksInput) remarksInput.value = "";
+    if (saveNextBtn) {
+      saveNextBtn.style.display = "inline-flex";
+      saveNextBtn.textContent = "✓ Save & Add Next";
+    }
+    if (saveCloseBtn) saveCloseBtn.textContent = "✓ Save & Close";
+  }
+
+  openModal("modal-pending-style");
+  setTimeout(() => {
+    if (styleInput) {
+      styleInput.focus();
+      styleInput.select();
+    }
+  }, 80);
+}
+window.openPendingStyleModal = openPendingStyleModal;
+
+async function handleSavePendingStyle(keepOpenForNext = false) {
+  const idVal = (document.getElementById("ps-entry-id")?.value || "").trim();
+  const entryDate = (document.getElementById("ps-entry-date")?.value || "").trim();
+  const styleCode = (document.getElementById("ps-entry-style")?.value || "").trim().toUpperCase();
+  const category = (document.getElementById("ps-entry-item")?.value || "Shirt").trim();
+  const contractorName = toProperCase((document.getElementById("ps-entry-contractor")?.value || "").trim());
+  const qty = Math.max(0, parseInt(document.getElementById("ps-entry-qty")?.value || "0", 10) || 0);
+  const pendingStage = (document.getElementById("ps-entry-stage")?.value || "not_received").trim();
+  const floor = (document.getElementById("ps-entry-floor")?.value || "").trim().toUpperCase();
+  const remarks = (document.getElementById("ps-entry-remarks")?.value || "").trim();
+
+  if (!entryDate) {
+    showPendingStyleModalAlert("Please select a valid Date.");
+    return;
+  }
+  if (!styleCode) {
+    showPendingStyleModalAlert("Please enter Style Code (e.g. JLS-27-001).");
+    document.getElementById("ps-entry-style")?.focus();
+    return;
+  }
+
+  const closeBtn = document.getElementById("btn-ps-save-close");
+  const nextBtn = document.getElementById("btn-ps-save-next");
+  if (closeBtn) closeBtn.disabled = true;
+  if (nextBtn) nextBtn.disabled = true;
+
+  try {
+    window.lastUserActionTime = Date.now();
+    const payload = {
+      entry_date: entryDate,
+      style_code: styleCode,
+      category: category,
+      contractor_name: contractorName,
+      qty: qty,
+      pending_stage: pendingStage,
+      floor: floor,
+      remarks: remarks
+    };
+
+    if (idVal) {
+      await window.db.updatePendingManualEntry(Number(idVal), payload);
+      showToast(`✓ Updated Pending Style (${styleCode} - ${category})`, "success");
+    } else {
+      await window.db.addPendingManualEntry(payload);
+      showToast(`✓ Added Manual Pending Style (${styleCode} - ${category})`, "success");
+    }
+
+    renderAll();
+
+    if (keepOpenForNext && !idVal) {
+      const styleInp = document.getElementById("ps-entry-style");
+      const contInp = document.getElementById("ps-entry-contractor");
+      const qtyInp = document.getElementById("ps-entry-qty");
+      const floorInp = document.getElementById("ps-entry-floor");
+      const remInp = document.getElementById("ps-entry-remarks");
+      const hintEl = document.getElementById("ps-live-system-hint");
+      if (styleInp) {
+        styleInp.value = "";
+        styleInp.focus();
+      }
+      if (contInp) contInp.value = "";
+      if (qtyInp) qtyInp.value = 0;
+      if (floorInp) floorInp.value = "";
+      if (remInp) remInp.value = "";
+      if (hintEl) hintEl.style.display = "none";
+
+      const alertBox = document.getElementById("ps-modal-alert");
+      if (alertBox) alertBox.style.display = "none";
+      const badge = document.getElementById("ps-modal-saved-badge");
+      if (badge) {
+        badge.style.display = "inline-flex";
+        badge.className = "badge-tag inline";
+        badge.textContent = `✓ Saved: ${styleCode} (${category})`;
+      }
+    } else {
+      closeModal("modal-pending-style");
+    }
+  } catch (err) {
+    showPendingStyleModalAlert(`Error saving entry: ${err.message}`);
+  } finally {
+    if (closeBtn) closeBtn.disabled = false;
+    if (nextBtn) nextBtn.disabled = false;
+  }
+}
+
+function initPendingStyleModal() {
+  const form = document.getElementById("form-pending-style");
+  const saveCloseBtn = document.getElementById("btn-ps-save-close");
+  const styleInp = document.getElementById("ps-entry-style");
+  const catSel = document.getElementById("ps-entry-item");
+
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const idVal = (document.getElementById("ps-entry-id")?.value || "").trim();
+      await handleSavePendingStyle(!idVal);
+    });
+  }
+
+  if (saveCloseBtn) {
+    saveCloseBtn.addEventListener("click", async () => {
+      await handleSavePendingStyle(false);
+    });
+  }
+
+  const debouncedHint = debounce(() => updatePendingModalLiveHint(), 120);
+  if (styleInp) styleInp.addEventListener("input", debouncedHint);
+  if (catSel) catSel.addEventListener("change", () => updatePendingModalLiveHint());
+}
+
+async function togglePendingManualResolvedAction(id) {
+  if (!window.db.canUserPerformAction("can_edit")) {
+    showToast("Permission Denied: You do not have permission to update pending entries.", "error");
+    return;
+  }
+  try {
+    window.lastUserActionTime = Date.now();
+    const updated = await window.db.togglePendingManualResolved(id);
+    renderPendingStylesView();
+    showToast(
+      updated.is_resolved
+        ? `✅ Marked "${updated.style_code} (${updated.category})" as Resolved`
+        : `⏳ Reopened "${updated.style_code} (${updated.category})" as Active Pending`,
+      updated.is_resolved ? "success" : "info"
+    );
+  } catch (err) {
+    showToast(`Error updating status: ${err.message}`, "error");
+  }
+}
+window.togglePendingManualResolvedAction = togglePendingManualResolvedAction;
+
+async function deletePendingManualAction(id) {
+  if (!window.db.canUserPerformAction("can_delete")) {
+    showToast("Permission Denied: You do not have permission to delete manual pending entries.", "error");
+    return;
+  }
+  const item = window.db.getPendingManualEntries().find(p => Number(p.id) === Number(id));
+  const desc = item ? `Style ${item.style_code} [${item.category}]` : "this manual entry";
+  if (confirm(`Move ${desc} to Trash?\nYou can restore it anytime from the Trash tab.`)) {
+    try {
+      window.lastUserActionTime = Date.now();
+      const trashed = await window.db.deletePendingManualEntry(id);
+      renderAll();
+      showToast("Manual pending style moved to Trash.", "info", {
+        text: "Undo",
+        onClick: async () => {
+          if (trashed && trashed.id) {
+            await window.db.restoreFromTrash(trashed.id);
+            renderAll();
+            showToast("Manual pending style restored!", "success");
+          }
+        }
+      });
+    } catch (err) {
+      showToast(`Error deleting entry: ${err.message}`, "error");
+    }
+  }
+}
+window.deletePendingManualAction = deletePendingManualAction;
+
+function openPendingQuickReceiveOrDispatch(styleCode, category, mode = "receiving", contractor = "", cutQty = 0) {
+  openMasterEntryModal(null, mode, mode === "dispatch" ? "dispatch" : "receiving");
+  const styleEl = document.getElementById("entry-style-code");
+  const catEl = document.getElementById("entry-category");
+  const contEl = document.getElementById("entry-contractor");
+  const cutEl = document.getElementById("entry-cut-qty");
+
+  if (styleEl) styleEl.value = (styleCode || "").toUpperCase();
+  if (catEl) {
+    const cleanCat = toProperCase(category || "Shirt");
+    const matchingOpt = Array.from(catEl.options).find(o => o.value.toLowerCase() === cleanCat.toLowerCase());
+    if (matchingOpt) catEl.value = matchingOpt.value;
+  }
+
+  handleLiveStyleFetch();
+
+  if (contEl && !contEl.value.trim() && contractor && contractor.toLowerCase() !== "unassigned" && contractor !== "-") {
+    contEl.value = toProperCase(contractor);
+  }
+  if (cutEl && (!cutEl.value || Number(cutEl.value) === 0) && Number(cutQty) > 0) {
+    cutEl.value = Number(cutQty);
+  }
+  updateModalPreviewBalances();
+}
+window.openPendingQuickReceiveOrDispatch = openPendingQuickReceiveOrDispatch;
+
+function exportPendingStylesToCSV() {
+  const { list, isFilterActive } = getFilteredPendingStyles();
+  if (list.length === 0) {
+    showToast("No pending styles to export", "info");
+    return;
+  }
+  const headers = ["SR", "STAGE", "SOURCE", "STYLE CODE", "CATEGORY", "CONTRACTOR", "DATE", "FLOOR", "DIST / CUT QTY", "RECEIVED QTY", "STOCK CHALLAN QTY", "REMARKS"];
+  const stageLabels = {
+    not_received: "Not Received Yet",
+    no_challan: "Arrived - 0 Stock Challan",
+    dispatched_ready: "Challan Dispatched",
+    resolved: "Resolved",
+    manual_hold: "Manual Pending"
+  };
+  const rows = list.map((item, idx) => [
+    idx + 1,
+    `"${stageLabels[item.stage] || item.stage}"`,
+    item.is_manual ? (item.is_auto ? `"Auto + Manual"` : `"Manual"`) : `"Auto"`,
+    `"${item.style_code || ''}"`,
+    `"${item.category || 'Shirt'}"`,
+    `"${item.contractor_name || 'Unassigned'}"`,
+    `"${item.ref_date || ''}"`,
+    `"${item.floor || ''}"`,
+    Number(item.expected_qty) || 0,
+    Number(item.received_qty) || 0,
+    Number(item.dispatch_qty) || 0,
+    `"${(item.remarks || '').replace(/"/g, '""')}"`
+  ]);
+  const fileName = isFilterActive ? "Pending_Styles_Zero_Challan_Filtered.csv" : "Pending_Styles_Zero_Challan.csv";
+  downloadCSV(fileName, [headers, ...rows]);
+  showToast(`Exported ${rows.length} pending styles to CSV`, "success");
+}
+
+// -------------------------------------------------------------
 // TAB 4: DAILY FINAL STYLE REPORT (Strict Style + Category)
 // -------------------------------------------------------------
 function initFinalStyleView() {
@@ -4443,8 +5115,10 @@ function getDataSignature() {
     const fs = (typeof window.db.getFinalStyles === "function") ? window.db.getFinalStyles().length : 0;
     const dsList = (typeof window.db.getDesignerSamples === "function") ? window.db.getDesignerSamples() : [];
     const dsMoved = dsList.filter(x => x.moved_to_stock).length;
+    const pmList = (typeof window.db.getPendingManualEntries === "function") ? window.db.getPendingManualEntries() : [];
+    const pmResolved = pmList.filter(x => x.is_resolved).length;
 
-    return `${r}:${d}:${m}:${p}:${w}:${c}:${rap}:${dp}:${t}:${fs}:${dsList.length}:${dsMoved}`;
+    return `${r}:${d}:${m}:${p}:${w}:${c}:${rap}:${dp}:${t}:${fs}:${dsList.length}:${dsMoved}:${pmList.length}:${pmResolved}`;
   } catch (e) {
     return Date.now().toString();
   }
@@ -4472,7 +5146,7 @@ function startLiveNeonConnection() {
   const runInitialSync = async () => {
     try {
       const schemaVer = localStorage.getItem("craftflow_schema_version");
-      if (schemaVer !== "56") {
+      if (schemaVer !== "57") {
         await window.db.migrateNeonPaymentSchema().catch(() => null);
       }
     } catch (e) { }
@@ -4654,15 +5328,22 @@ function populateDropdowns() {
     datalistDist.innerHTML = allContOptions.map(n => `<option value="${escapeHtml(n)}">`).join("");
   }
 
-  // Datalist in Modal (Style Codes - Fast O(N) single-pass)
+  // Datalist in Modal (Style Codes - Fast O(N) single-pass from Master + Work Distribution)
   const datalistStyles = document.getElementById("styles-master-datalist");
   if (datalistStyles) {
     const styleCatsMap = new Map();
+    const distStyles = (window.db && window.db.getWorkDistribution) ? window.db.getWorkDistribution() : [];
     master.forEach(m => {
       const code = (m.style_code || "").trim();
       if (!code) return;
       if (!styleCatsMap.has(code)) styleCatsMap.set(code, new Set());
       if (m.category) styleCatsMap.get(code).add(m.category);
+    });
+    distStyles.forEach(w => {
+      const code = (w.style_code || "").trim().toUpperCase();
+      if (!code) return;
+      if (!styleCatsMap.has(code)) styleCatsMap.set(code, new Set());
+      if (w.item) styleCatsMap.get(code).add(toProperCase(w.item));
     });
     let html = "";
     styleCatsMap.forEach((cats, code) => {
@@ -4772,7 +5453,8 @@ function initGlobalInputFormatters() {
     "dist-entry-style-code",
     "payment-style-code",
     "quick-style-input",
-    "ds-entry-style"
+    "ds-entry-style",
+    "ps-entry-style"
   ];
   styleCodeIds.forEach(id => attachUppercaseInputHandler(id));
 
@@ -4782,7 +5464,8 @@ function initGlobalInputFormatters() {
     "dist-entry-contractor",
     "payment-contractor",
     "cont-name",
-    "quick-remarks-input"
+    "quick-remarks-input",
+    "ps-entry-contractor"
   ];
   contractorIds.forEach(id => attachProperCaseInputHandler(id));
 }
@@ -6973,7 +7656,7 @@ function initAuthSystem() {
         } else if (canViewDash && typeof switchTab === "function") {
           switchTab("dashboard");
         } else if (typeof switchTab === "function") {
-          const tabs = ["master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "work-distribution", "payment-sheet", "contractor-wages", "contractors"];
+          const tabs = ["master-inventory", "receiving-log", "dispatch-log", "designer-samples", "final-style", "work-distribution", "pending-styles", "payment-sheet", "contractor-wages", "contractors"];
           const firstTab = tabs.find(t => window.db.canUserAccessTab(t.replace(/-/g, '_'), result.user));
           if (firstTab) switchTab(firstTab);
         }
@@ -7142,6 +7825,7 @@ function applyUserPermissions(user, skipAutoSwitch = false) {
     "btn-open-rec-modal",
     "btn-open-dis-modal",
     "btn-open-ds-modal",
+    "btn-open-ps-modal",
     "btn-open-new-contractor",
     "btn-add-final-style",
     "btn-auto-populate-active",
@@ -7257,6 +7941,7 @@ function renderUsersTable() {
     if (tabs.final_style) allowedTabNames.push("Daily Sheet");
     if (tabs.contractors) allowedTabNames.push("Contractors");
     if (tabs.work_distribution || (u.role === "admin")) allowedTabNames.push("Distribution");
+    if (tabs.pending_styles || (u.role === "admin")) allowedTabNames.push("Pending Styles");
     if (tabs.payment_sheet || (u.role === "admin")) allowedTabNames.push("Payment");
     if (tabs.contractor_wages || (u.role === "admin")) allowedTabNames.push("Wages & Split");
     if (tabs.neon_sync) allowedTabNames.push("Neon");
@@ -7384,6 +8069,7 @@ function openUserFormModal(userId = null) {
     checkEl("perm-tab-final", tabs.final_style);
     checkEl("perm-tab-cont", tabs.contractors);
     checkEl("perm-tab-dist", tabs.work_distribution !== undefined ? tabs.work_distribution : true);
+    checkEl("perm-tab-pending-styles", tabs.pending_styles !== undefined ? tabs.pending_styles : true);
     checkEl("perm-tab-payment", tabs.payment_sheet !== undefined ? tabs.payment_sheet : true);
     checkEl("perm-tab-wages", tabs.contractor_wages !== undefined ? tabs.contractor_wages : true);
     checkEl("perm-tab-neon", tabs.neon_sync);
@@ -7444,6 +8130,7 @@ function applyRolePreset(role) {
     checkEl("perm-tab-designer", true);
     checkEl("perm-tab-final", true);
     checkEl("perm-tab-dist", true);
+    checkEl("perm-tab-pending-styles", true);
     checkEl("perm-tab-cont", true);
     checkEl("perm-tab-payment", true);
     checkEl("perm-tab-wages", true);
@@ -7460,6 +8147,7 @@ function applyRolePreset(role) {
     checkEl("perm-tab-designer", true);
     checkEl("perm-tab-final", false);
     checkEl("perm-tab-dist", true);
+    checkEl("perm-tab-pending-styles", true);
     checkEl("perm-tab-cont", false);
     checkEl("perm-tab-payment", true);
     checkEl("perm-tab-wages", true);
@@ -7476,6 +8164,7 @@ function applyRolePreset(role) {
     checkEl("perm-tab-designer", true);
     checkEl("perm-tab-final", true);
     checkEl("perm-tab-dist", true);
+    checkEl("perm-tab-pending-styles", true);
     checkEl("perm-tab-cont", true);
     checkEl("perm-tab-payment", true);
     checkEl("perm-tab-wages", true);
@@ -7488,7 +8177,7 @@ function applyRolePreset(role) {
 }
 
 function setAllTabCheckboxes(val) {
-  const ids = ["perm-tab-dashboard", "perm-tab-master", "perm-tab-rec", "perm-tab-dis", "perm-tab-designer", "perm-tab-final", "perm-tab-dist", "perm-tab-cont", "perm-tab-payment", "perm-tab-wages", "perm-tab-neon"];
+  const ids = ["perm-tab-dashboard", "perm-tab-master", "perm-tab-rec", "perm-tab-dis", "perm-tab-designer", "perm-tab-final", "perm-tab-dist", "perm-tab-pending-styles", "perm-tab-cont", "perm-tab-payment", "perm-tab-wages", "perm-tab-neon"];
   ids.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.checked = val;
@@ -7551,6 +8240,7 @@ async function saveUserAccountFromForm() {
       designer_samples: isChecked("perm-tab-designer"),
       final_style: isChecked("perm-tab-final"),
       work_distribution: isChecked("perm-tab-dist"),
+      pending_styles: isChecked("perm-tab-pending-styles"),
       contractors: isChecked("perm-tab-cont"),
       payment_sheet: isChecked("perm-tab-payment"),
       contractor_wages: isChecked("perm-tab-wages"),
@@ -11014,113 +11704,72 @@ function populateDistributionPeriods() {
     });
   });
 
-  // Always prefer explicit sheet `period` over `dist_date` so custom-named sheets do NOT leak dates into the dropdown
-  distList.forEach(w => {
-    const raw = w.period || w.dist_date || w.date || "";
-    const clean = normalizePeriodDate(raw);
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    if (!periodMap.has(key)) {
-      periodMap.set(key, {
-        name: clean,
-        status: "Active",
-        start_date: w.dist_date || ""
-      });
-    }
+  const periodList = Array.from(periodMap.values()).sort((a, b) => {
+    const tA = parseAnyDateToTimestamp(a.start_date || a.name) || 0;
+    const tB = parseAnyDateToTimestamp(b.start_date || b.name) || 0;
+    if (tA !== tB) return tB - tA;
+    return (b.name || "").localeCompare(a.name || "");
   });
 
-  let rawActive = localStorage.getItem("craftflow_active_dist_period") || "all";
-  let activePeriod = normalizePeriodDate(rawActive);
-  if (rawActive !== activePeriod) {
-    localStorage.setItem("craftflow_active_dist_period", activePeriod);
-  }
-
-  const currentVal = normalizePeriodDate(select.value) || activePeriod;
-
-  let optionsHtml = `<option value="all">⚡ All Distribution Records (Complete Sheet)</option>`;
-
-  const sortedItems = Array.from(periodMap.values()).sort((a, b) => {
-    const aIso = a.start_date && /^\d{4}-\d{2}-\d{2}$/.test(a.start_date) ? a.start_date : (isDateLikeSheetName(a.name) ? toIsoDate(a.name) : "");
-    const bIso = b.start_date && /^\d{4}-\d{2}-\d{2}$/.test(b.start_date) ? b.start_date : (isDateLikeSheetName(b.name) ? toIsoDate(b.name) : "");
-    const da = aIso ? new Date(aIso).getTime() : 0;
-    const db = bIso ? new Date(bIso).getTime() : 0;
-    if (db !== da) return (isNaN(db) ? 0 : db) - (isNaN(da) ? 0 : da);
-    return a.name.localeCompare(b.name);
-  });
-
-  sortedItems.forEach(item => {
-    const isLocked = String(item.status || "").toLowerCase() === "locked" || String(item.status || "").toLowerCase() === "closed";
-    const icon = isLocked ? "🔒 " : (isDateLikeSheetName(item.name) ? "📅 " : "🏷️ ");
-    const displayLabel = isDateLikeSheetName(item.name) ? formatDistDate(item.name) : item.name;
-    const lockSuffix = isLocked ? ` (${item.status})` : "";
-    optionsHtml += `<option value="${escapeHtml(item.name)}">${icon}${escapeHtml(displayLabel)}${escapeHtml(lockSuffix)}</option>`;
-  });
+  const optionsHtml = periodList.map(p => {
+    const st = String(p.status || "Active").toLowerCase();
+    const isLocked = st === "locked" || st === "closed";
+    const prefix = isLocked ? "🔒 " : (isDateLikeSheetName(p.name) ? "📅 " : "🏷️ ");
+    return `<option value="${escapeHtml(p.name)}">${prefix}${escapeHtml(p.name)}${isLocked ? " (Locked)" : ""}</option>`;
+  }).join("") + `<option value="all">⚡ All Distribution Dates</option>`;
 
   select.innerHTML = optionsHtml;
 
   if (dataList) {
-    dataList.innerHTML = sortedItems.map(item => `<option value="${escapeHtml(item.name)}">`).join("");
+    dataList.innerHTML = periodList.map(p => `<option value="${escapeHtml(p.name)}">`).join("");
   }
 
-  if (currentVal && (currentVal === "all" || sortedItems.some(d => d.name.toLowerCase() === currentVal.toLowerCase()))) {
-    const matched = sortedItems.find(d => d.name.toLowerCase() === currentVal.toLowerCase());
-    select.value = matched ? matched.name : currentVal;
-  } else {
+  if (activePeriod === "all") {
     select.value = "all";
+  } else {
+    const matched = periodList.find(p => p.name.toLowerCase() === activePeriod.toLowerCase());
+    if (matched) {
+      select.value = matched.name;
+    } else if (periodList.length > 0) {
+      select.value = periodList[0].name;
+      localStorage.setItem("craftflow_active_dist_period", periodList[0].name);
+    } else {
+      select.value = "all";
+    }
   }
 }
 
-function calculateDistEntryTotal() {
-  const pcs = parseInt(document.getElementById("dist-entry-pcs-qty")?.value, 10) || 0;
-  const rate = parseFloat(document.getElementById("dist-entry-rate")?.value) || 0;
-  const total = pcs * rate;
-
-  const totalInput = document.getElementById("dist-entry-total");
-  if (totalInput) {
-    totalInput.value = total > 0 ? `Rs. ${total.toLocaleString()}` : "Rs. 0";
-  }
+function filterDistByContractorChip(name) {
+  const contFilter = document.getElementById("filter-dist-contractor");
+  const nextVal = (activeDistContractorFilter && activeDistContractorFilter.toLowerCase() === String(name || "").toLowerCase())
+    ? ""
+    : String(name || "");
+  activeDistContractorFilter = nextVal;
+  if (contFilter) contFilter.value = nextVal;
+  renderWorkDistribution();
 }
+window.filterDistByContractorChip = filterDistByContractorChip;
 
-function handleDistStyleAutoFetch() {
-  const styleCode = (document.getElementById("dist-entry-style-code")?.value || "").trim().toUpperCase();
-  if (!styleCode) return;
+function renderDistributionContractorChips(periodEntries = []) {
+  const container = document.getElementById("dist-contractor-chips");
+  if (!container) return;
 
-  const itemInput = document.getElementById("dist-entry-item");
-  const contInput = document.getElementById("dist-entry-contractor");
-  const rateInput = document.getElementById("dist-entry-rate");
-  const floorInput = document.getElementById("dist-entry-floor");
+  const counts = new Map();
+  periodEntries.forEach(e => {
+    const name = (e.contractor_name || "UNASSIGNED").trim().toUpperCase();
+    const qty = parseInt(e.pcs_qty, 10) || 0;
+    counts.set(name, (counts.get(name) || 0) + qty);
+  });
 
-  // 1. Check existing work distribution entries
-  const existingDist = (window.db && typeof window.db.getWorkDistribution === "function")
-    ? window.db.getWorkDistribution()
-    : [];
-  const foundDist = existingDist.find(e => (e.style_code || "").trim().toUpperCase() === styleCode);
-
-  if (foundDist) {
-    if (contInput && !contInput.value && foundDist.contractor_name) contInput.value = foundDist.contractor_name;
-    if (rateInput && (!rateInput.value || parseFloat(rateInput.value) === 0) && foundDist.rate) rateInput.value = foundDist.rate;
-    if (itemInput && foundDist.item) itemInput.value = foundDist.item;
-    if (floorInput && !floorInput.value && foundDist.floor) floorInput.value = foundDist.floor;
-    calculateDistEntryTotal();
-    return;
-  }
-
-  // 2. Check Master Inventory
-  const master = (window.db && typeof window.db.getMasterInventory === "function")
-    ? window.db.getMasterInventory()
-    : [];
-  const foundMaster = master.find(m => (m.style_code || "").trim().toUpperCase() === styleCode);
-
-  if (foundMaster) {
-    if (contInput && !contInput.value && foundMaster.contractor_name && foundMaster.contractor_name !== "Unassigned") {
-      contInput.value = foundMaster.contractor_name;
-    }
-    if (itemInput && foundMaster.category) {
-      itemInput.value = foundMaster.category.toUpperCase();
-    }
-  }
-
-  calculateDistEntryTotal();
+  container.innerHTML = Array.from(counts.entries()).map(([name, qty]) => {
+    const isAct = activeDistContractorFilter && activeDistContractorFilter.toLowerCase() === name.toLowerCase();
+    return `
+      <button type="button" class="contractor-chip ${isAct ? "active" : ""}" onclick="filterDistByContractorChip('${escapeHtml(name).replace(/'/g, "\\'")}')">
+        <span class="chip-name">${escapeHtml(name)}</span>
+        <span class="chip-val">${qty.toLocaleString()}</span>
+      </button>
+    `;
+  }).join("");
 }
 
 function renderWorkDistribution() {
@@ -11248,7 +11897,6 @@ function renderWorkDistribution() {
   }
 
   if (filtered.length === 0) {
-    const isSearchActive = !!query;
     const isFiltered = !!(query || contFilterVal || floorFilterVal || itemFilterVal);
     tbody.innerHTML = `
       <tr>
@@ -11348,382 +11996,251 @@ function renderWorkDistribution() {
   }
 }
 
-function renderDistributionContractorChips(entries) {
-  const container = document.getElementById("dist-contractor-chips-container");
-  if (!container) return;
-
-  const baseContractors = ["IMTIAZ", "ASIM", "ASIF", "NAVEED", "TOUSEEF", "SHOAIB"];
-  const contPcsMap = new Map();
-  let jointPcs = 0;
-  let allPcs = 0;
-
-  baseContractors.forEach(c => contPcsMap.set(c, 0));
-
-  entries.forEach(e => {
-    const name = (e.contractor_name || "").trim().toUpperCase();
-    const qty = parseInt(e.pcs_qty, 10) || 0;
-    allPcs += qty;
-
-    if (name.includes("/")) {
-      jointPcs += qty;
-    } else if (contPcsMap.has(name)) {
-      contPcsMap.set(name, contPcsMap.get(name) + qty);
-    } else {
-      // Find matching base contractor
-      let matched = false;
-      for (const b of baseContractors) {
-        if (name.includes(b)) {
-          contPcsMap.set(b, contPcsMap.get(b) + qty);
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) jointPcs += qty;
-    }
-  });
-
-  const active = activeDistContractorFilter.toUpperCase();
-
-  let html = `
-    <button type="button" class="contractor-chip ${!active ? 'active' : ''}" onclick="filterDistByContractorChip('')">
-      <span class="chip-name">ALL CONTRACTORS</span>
-      <span class="chip-val chip-count">${allPcs.toLocaleString()} pcs</span>
-    </button>
-  `;
-
-  baseContractors.forEach(c => {
-    const pcs = contPcsMap.get(c) || 0;
-    const isAct = active === c;
-    html += `
-      <button type="button" class="contractor-chip ${isAct ? 'active' : ''}" onclick="filterDistByContractorChip('${c}')">
-        <span class="chip-name">${c}</span>
-        <span class="chip-val chip-count">${pcs.toLocaleString()} pcs</span>
-      </button>
-    `;
-  });
-
-  if (jointPcs > 0) {
-    const isAct = active === "JOINT";
-    html += `
-      <button type="button" class="contractor-chip ${isAct ? 'active' : ''}" onclick="filterDistByContractorChip('JOINT')">
-        <span class="chip-name">JOINT / COMBINED</span>
-        <span class="chip-val chip-count">${jointPcs.toLocaleString()} pcs</span>
-      </button>
-    `;
+function calculateDistEntryTotal() {
+  const pcs = parseFloat(document.getElementById("dist-entry-pcs-qty")?.value) || 0;
+  const rate = parseFloat(document.getElementById("dist-entry-rate")?.value) || 0;
+  const totalEl = document.getElementById("dist-entry-total");
+  if (totalEl) {
+    totalEl.value = `Rs. ${Math.round(pcs * rate).toLocaleString()}`;
   }
-
-  container.innerHTML = html;
 }
 
-function filterDistByContractorChip(contName) {
-  activeDistContractorFilter = contName;
-  const select = document.getElementById("filter-dist-contractor");
-  if (select) {
-    select.value = contName;
+function handleDistStyleAutoFetch() {
+  const styleCode = (document.getElementById("dist-entry-style-code")?.value || "").trim().toUpperCase();
+  const itemCat = (document.getElementById("dist-entry-item")?.value || "SHIRT").trim();
+  const idVal = (document.getElementById("dist-entry-id")?.value || "").trim();
+  if (!styleCode || idVal) return;
+
+  const contInp = document.getElementById("dist-entry-contractor");
+  const pcsInp = document.getElementById("dist-entry-pcs-qty");
+  const rateInp = document.getElementById("dist-entry-rate");
+  const floorInp = document.getElementById("dist-entry-floor");
+
+  const master = window.db.findMasterByStyleAndCategory ? window.db.findMasterByStyleAndCategory(styleCode, itemCat) : null;
+  const distInfo = window.db.getContractorForStyle ? window.db.getContractorForStyle(styleCode, itemCat) : null;
+
+  if (contInp && !contInp.value.trim() && distInfo && distInfo.contractor_name) {
+    contInp.value = toProperCase(distInfo.contractor_name);
   }
-  renderWorkDistribution();
+  if (pcsInp && (!pcsInp.value || Number(pcsInp.value) === 0)) {
+    const qty = (master && master.cut_qty) ? master.cut_qty : (distInfo ? distInfo.pcs_qty : 0);
+    if (qty > 0) pcsInp.value = qty;
+  }
+  if (rateInp && (!rateInp.value || Number(rateInp.value) === 0) && distInfo && distInfo.rate > 0) {
+    rateInp.value = distInfo.rate;
+  }
+  if (floorInp && !floorInp.value.trim() && distInfo && distInfo.floor) {
+    floorInp.value = distInfo.floor;
+  }
+  calculateDistEntryTotal();
 }
 
-function openDistributionEntryModal(id) {
-  if (id && !window.db.canUserPerformAction("can_edit")) {
-    showToast("Permission Denied: You cannot edit distribution entries.", "error");
-    return;
-  }
-  if (!id && !window.db.canUserPerformAction("can_create")) {
-    showToast("Permission Denied: You cannot create distribution entries.", "error");
+function openDistributionEntryModal(id = null) {
+  const permAction = id ? "can_edit" : "can_create";
+  if (!window.db.canUserPerformAction(permAction)) {
+    showToast(`Permission Denied: You do not have permission to ${id ? "edit" : "create"} distribution entries.`, "error");
     return;
   }
 
+  const activePeriod = getActiveDistributionPeriod();
+  const existing = id ? window.db.getWorkDistribution().find(w => Number(w.id) === Number(id)) : null;
+  const targetSheet = existing ? normalizePeriodDate(existing.period || existing.dist_date || activePeriod) : activePeriod;
+
+  if (targetSheet && targetSheet !== "all" && window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(targetSheet)) {
+    showToast(`🔒 Distribution Sheet "${targetSheet}" is Locked! Unlock it from Sheet Setup to make changes.`, "error");
+    return;
+  }
+
+  populateDropdowns();
+
+  const idInp = document.getElementById("dist-entry-id");
+  const dateInp = document.getElementById("dist-entry-date");
+  const periodInp = document.getElementById("dist-entry-period");
+  const sheetLabel = document.getElementById("dist-entry-sheet-label");
+  const srInp = document.getElementById("dist-entry-sr");
+  const styleInp = document.getElementById("dist-entry-style-code");
+  const contInp = document.getElementById("dist-entry-contractor");
+  const pcsInp = document.getElementById("dist-entry-pcs-qty");
+  const rateInp = document.getElementById("dist-entry-rate");
+  const itemSel = document.getElementById("dist-entry-item");
+  const floorInp = document.getElementById("dist-entry-floor");
+  const remarksInp = document.getElementById("dist-entry-remarks");
   const titleEl = document.getElementById("dist-entry-modal-title");
-  const idInput = document.getElementById("dist-entry-id");
-  const periodInput = document.getElementById("dist-entry-period");
-  const srInput = document.getElementById("dist-entry-sr");
-  const styleInput = document.getElementById("dist-entry-style-code");
-  const contInput = document.getElementById("dist-entry-contractor");
-  const pcsInput = document.getElementById("dist-entry-pcs-qty");
-  const rateInput = document.getElementById("dist-entry-rate");
-  const totalInput = document.getElementById("dist-entry-total");
-  const itemInput = document.getElementById("dist-entry-item");
-  const floorInput = document.getElementById("dist-entry-floor");
-  const remarksInput = document.getElementById("dist-entry-remarks");
+  const saveBtn = document.getElementById("btn-save-dist-entry");
 
-  populateDistributionPeriods();
+  const todayIso = new Date().toISOString().split("T")[0];
 
-  const dateInput = document.getElementById("dist-entry-date");
-  const sheetLabelEl = document.getElementById("dist-entry-sheet-label");
-
-  if (id) {
-    const all = window.db.getWorkDistribution();
-    const item = all.find(e => e.id === id);
-    if (!item) {
-      showToast("Distribution entry not found", "error");
-      return;
-    }
-
-    const rowPeriod = item.period || item.dist_date || "";
-    if (window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(rowPeriod)) {
-      showToast(`🔒 Distribution Sheet "${rowPeriod}" is Locked! Unlock it from Sheet Setup to edit entries.`, "error");
-      return;
-    }
-
-    if (titleEl) titleEl.textContent = "✏️ Edit Distribution Entry";
-    if (idInput) idInput.value = item.id;
-    if (dateInput) dateInput.value = toIsoDate(item.dist_date || item.date || item.period || item.created_at);
-    if (periodInput) periodInput.value = item.period || "";
-    if (sheetLabelEl) {
-      if (item.period) {
-        sheetLabelEl.style.display = "block";
-        sheetLabelEl.textContent = `🏷️ Sheet: ${item.period}`;
+  if (existing) {
+    if (titleEl) titleEl.textContent = `✏️ Edit Work Distribution (#${existing.sr_no || existing.id})`;
+    if (idInp) idInp.value = existing.id;
+    const rawPeriod = normalizePeriodDate(existing.period || existing.dist_date || "");
+    if (dateInp) dateInp.value = toIsoDate(existing.dist_date || rawPeriod || todayIso);
+    if (periodInp) periodInp.value = rawPeriod;
+    if (sheetLabel) {
+      if (rawPeriod && !isDateLikeSheetName(rawPeriod)) {
+        sheetLabel.style.display = "block";
+        sheetLabel.textContent = `🏷️ Sheet: ${rawPeriod}`;
       } else {
-        sheetLabelEl.style.display = "none";
+        sheetLabel.style.display = "none";
       }
     }
-    if (srInput) srInput.value = item.sr_no || "";
-    if (styleInput) styleInput.value = item.style_code || "";
-    if (contInput) contInput.value = item.contractor_name || "";
-    if (pcsInput) pcsInput.value = item.pcs_qty || "";
-    if (rateInput) rateInput.value = item.rate || "";
-    if (itemInput) itemInput.value = item.item || "SHIRT";
-    if (floorInput) floorInput.value = item.floor || "";
-    if (remarksInput) remarksInput.value = item.remarks || "";
-    calculateDistEntryTotal();
+    if (srInp) srInp.value = existing.sr_no || "";
+    if (styleInp) styleInp.value = (existing.style_code || "").toUpperCase();
+    if (contInp) contInp.value = toProperCase(existing.contractor_name || "");
+    if (pcsInp) pcsInp.value = existing.pcs_qty || 0;
+    if (rateInp) rateInp.value = existing.rate || 0;
+    if (itemSel) itemSel.value = (existing.item || "SHIRT").toUpperCase();
+    if (floorInp) floorInp.value = existing.floor || "";
+    if (remarksInp) remarksInp.value = existing.remarks || "";
+    if (saveBtn) saveBtn.textContent = "✓ Update Distribution Entry";
   } else {
-    const activeP = getActiveDistributionPeriod();
-    if (activeP && activeP !== "all" && window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(activeP)) {
-      showToast(`🔒 Distribution Sheet "${activeP}" is Locked! Unlock it from Sheet Setup to add entries.`, "error");
-      return;
-    }
-
     if (titleEl) titleEl.textContent = "📦 Work Distribution Entry";
-    if (idInput) idInput.value = "";
-    if (dateInput) {
-      if (activeP && activeP !== "all" && isDateLikeSheetName(activeP)) {
-        dateInput.value = toIsoDate(activeP);
+    if (idInp) idInp.value = "";
+    const allDist = window.db.getWorkDistribution();
+    const maxSr = allDist.length > 0 ? Math.max(...allDist.map(w => parseInt(w.sr_no, 10) || 0)) : 0;
+    const useActive = activePeriod && activePeriod !== "all" ? activePeriod : formatDistDate(todayIso);
+    if (dateInp) dateInp.value = isDateLikeSheetName(useActive) ? toIsoDate(useActive) : todayIso;
+    if (periodInp) periodInp.value = useActive;
+    if (sheetLabel) {
+      if (useActive && !isDateLikeSheetName(useActive)) {
+        sheetLabel.style.display = "block";
+        sheetLabel.textContent = `🏷️ Sheet: ${useActive}`;
       } else {
-        dateInput.value = new Date().toISOString().split("T")[0];
+        sheetLabel.style.display = "none";
       }
     }
-    if (periodInput) periodInput.value = (activeP && activeP !== "all") ? activeP : "";
-    if (sheetLabelEl) {
-      if (activeP && activeP !== "all") {
-        sheetLabelEl.style.display = "block";
-        sheetLabelEl.textContent = `🏷️ Saving to Sheet: ${activeP}`;
-      } else {
-        sheetLabelEl.style.display = "none";
-      }
-    }
-
-    const allWork = window.db.getWorkDistribution();
-    const nextSr = allWork.length + 1;
-
-    if (srInput) srInput.value = nextSr;
-    if (styleInput) styleInput.value = "";
-    if (contInput) contInput.value = "";
-    if (pcsInput) pcsInput.value = "";
-    if (rateInput) rateInput.value = "";
-    if (totalInput) totalInput.value = "Rs. 0";
-    if (itemInput) itemInput.value = "SHIRT";
-    if (floorInput) floorInput.value = "";
-    if (remarksInput) remarksInput.value = "";
+    if (srInp) srInp.value = maxSr + 1;
+    if (styleInp) styleInp.value = "";
+    if (contInp) contInp.value = "";
+    if (pcsInp) pcsInp.value = "";
+    if (rateInp) rateInp.value = "";
+    if (itemSel) itemSel.value = "SHIRT";
+    if (floorInp) floorInp.value = "";
+    if (remarksInp) remarksInp.value = "";
+    if (saveBtn) saveBtn.textContent = "✓ Save Distribution Entry";
   }
 
+  calculateDistEntryTotal();
   openModal("modal-distribution-entry");
-
-  // Form open hotay hi by default Style Code wala text box hi select/focus ho
   setTimeout(() => {
-    if (styleInput) {
-      styleInput.focus();
-      styleInput.select();
+    if (styleInp) {
+      styleInp.focus();
+      styleInp.select();
     }
-  }, 80);
+  }, 60);
 }
+window.openDistributionEntryModal = openDistributionEntryModal;
 
 async function saveDistributionEntryAction(e) {
   if (e && e.preventDefault) e.preventDefault();
+  window.lastUserActionTime = Date.now();
 
-  const idVal = document.getElementById("dist-entry-id")?.value;
-  const isEdit = Boolean(idVal);
-
-  if (isEdit && !window.db.canUserPerformAction("can_edit")) {
-    showToast("Permission Denied: You cannot edit distribution entries.", "error");
-    return;
-  }
-  if (!isEdit && !window.db.canUserPerformAction("can_create")) {
-    showToast("Permission Denied: You cannot create distribution entries.", "error");
-    return;
-  }
-
-  const dist_date_val = document.getElementById("dist-entry-date")?.value || new Date().toISOString().split("T")[0];
-  const formatted_date = formatDistDate(dist_date_val);
-  const explicitSheetPeriod = (document.getElementById("dist-entry-period")?.value || "").trim();
-  const period = explicitSheetPeriod || formatted_date;
-  const dist_date = formatted_date;
-
-  if (window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(period)) {
-    showToast(`🔒 Distribution Sheet "${period}" is Locked! Unlock it from Sheet Setup first.`, "error");
-    return;
-  }
-
-  const sr_no = parseInt(document.getElementById("dist-entry-sr")?.value, 10) || null;
-  const style_code = (document.getElementById("dist-entry-style-code")?.value || "").trim().toUpperCase();
-  const contractor_name = toProperCase((document.getElementById("dist-entry-contractor")?.value || "").trim());
-  const pcs_qty = parseInt(document.getElementById("dist-entry-pcs-qty")?.value, 10) || 0;
-  const rate = parseFloat(document.getElementById("dist-entry-rate")?.value) || 0;
-  const item = document.getElementById("dist-entry-item")?.value || "SHIRT";
-  const floor = (document.getElementById("dist-entry-floor")?.value || "").trim();
+  const idVal = (document.getElementById("dist-entry-id")?.value || "").trim();
+  const dateVal = (document.getElementById("dist-entry-date")?.value || "").trim();
+  const hiddenPeriod = normalizePeriodDate(document.getElementById("dist-entry-period")?.value || "");
+  const srVal = parseInt(document.getElementById("dist-entry-sr")?.value || "0", 10) || null;
+  const styleCode = (document.getElementById("dist-entry-style-code")?.value || "").trim().toUpperCase();
+  const contractor = toProperCase((document.getElementById("dist-entry-contractor")?.value || "").trim());
+  const pcsQty = parseInt(document.getElementById("dist-entry-pcs-qty")?.value || "0", 10) || 0;
+  const rate = parseFloat(document.getElementById("dist-entry-rate")?.value || "0") || 0;
+  const item = (document.getElementById("dist-entry-item")?.value || "SHIRT").trim().toUpperCase();
+  const floor = (document.getElementById("dist-entry-floor")?.value || "").trim().toUpperCase();
   const remarks = (document.getElementById("dist-entry-remarks")?.value || "").trim();
 
-  // 1. Mandatory Validations: Date, Style Code, and Contractor Name
-  if (!dist_date_val) {
-    showToast("Please select a Distribution Date", "error");
-    document.getElementById("dist-entry-date")?.focus();
-    return;
-  }
-  if (!style_code) {
-    showToast("Please enter a Style Code", "error");
+  if (!styleCode) {
+    showToast("Please enter Style Code.", "error");
     document.getElementById("dist-entry-style-code")?.focus();
     return;
   }
-  if (!contractor_name) {
-    showToast("Please enter a Contractor Name", "error");
+  if (!contractor) {
+    showToast("Please enter Contractor Name.", "error");
     document.getElementById("dist-entry-contractor")?.focus();
     return;
   }
-  if (!window.db.isValidContractorName(contractor_name)) {
+  if (!window.db.isValidContractorName(contractor)) {
     const regList = window.db.getRegisteredContractorNames().join(", ");
-    showToast(`Contractor "${contractor_name}" is not registered! Only saved contractors (${regList}) are accepted.`, "error");
+    showToast(`Contractor "${contractor}" is not registered (${regList}).`, "error");
     document.getElementById("dist-entry-contractor")?.focus();
     return;
   }
 
-  // 2. PCS QTY and RATE are OPTIONAL (can be 0 or empty)
-  if (pcs_qty < 0) {
-    showToast("PCS QTY cannot be negative", "error");
-    document.getElementById("dist-entry-pcs-qty")?.focus();
-    return;
-  }
-  if (rate < 0) {
-    showToast("Rate cannot be negative", "error");
-    document.getElementById("dist-entry-rate")?.focus();
+  const periodStr = (hiddenPeriod && !isDateLikeSheetName(hiddenPeriod))
+    ? hiddenPeriod
+    : formatDistDate(dateVal || hiddenPeriod || new Date().toISOString().split("T")[0]);
+
+  if (window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(periodStr)) {
+    showToast(`🔒 Distribution Sheet "${periodStr}" is Locked!`, "error");
     return;
   }
 
-  const total_amount = Math.round(pcs_qty * rate);
-
-  const payload = {
-    period,
-    dist_date,
-    sr_no,
-    style_code,
-    contractor_name,
-    pcs_qty,
-    rate,
-    total_amount,
-    item,
-    floor,
-    remarks
-  };
+  const saveBtn = document.getElementById("btn-save-dist-entry");
+  if (saveBtn) saveBtn.disabled = true;
 
   try {
-    if (isEdit) {
-      await window.db.updateWorkDistributionEntry(parseInt(idVal, 10), payload);
-      showToast(`✓ ${style_code} (${contractor_name}) updated and synced across all operational tables (excluding Payment Sheet & Wages)!`);
-      closeModal("modal-distribution-entry");
-      populateDistributionPeriods();
-      renderAll();
+    const payload = {
+      sr_no: srVal,
+      period: periodStr,
+      dist_date: formatDistDate(dateVal) || periodStr,
+      style_code: styleCode,
+      contractor_name: contractor,
+      pcs_qty: pcsQty,
+      rate: rate,
+      item: item,
+      floor: floor,
+      remarks: remarks
+    };
+
+    if (idVal) {
+      await window.db.updateWorkDistributionEntry(Number(idVal), payload);
+      showToast(`✓ Updated Distribution (${styleCode} • ${contractor})`, "success");
     } else {
       await window.db.addWorkDistributionEntry(payload);
-      showToast(`✓ Style ${style_code} (${contractor_name}) saved and synced across operational tables (excluding Payment Sheet & Wages)! Ready for next entry.`);
-
-      // Ensure active period in dropdown matches the entered period if not in 'all' view
-      const curActive = getActiveDistributionPeriod();
-      if (curActive !== "all" && formatDistDate(curActive).toLowerCase() !== formatDistDate(period).toLowerCase()) {
-        const sel = document.getElementById("select-distribution-period");
-        if (sel) sel.value = period;
-        localStorage.setItem("craftflow_active_dist_period", period);
-      }
-
-      // Render updated lists immediately across all views
-      populateDistributionPeriods();
-      renderAll();
-
-      // Form close nahi hoga, continuous entry ke liye fields reset aur focus Style Code par
-      // Sirf selected time period aur next serial number show hoga, baaqi pura form empty
-      const idInput = document.getElementById("dist-entry-id");
-      const titleEl = document.getElementById("dist-entry-modal-title");
-      const styleInput = document.getElementById("dist-entry-style-code");
-      const contInput = document.getElementById("dist-entry-contractor");
-      const pcsInput = document.getElementById("dist-entry-pcs-qty");
-      const rateInput = document.getElementById("dist-entry-rate");
-      const totalInput = document.getElementById("dist-entry-total");
-      const itemInput = document.getElementById("dist-entry-item");
-      const floorInput = document.getElementById("dist-entry-floor");
-      const remarksInput = document.getElementById("dist-entry-remarks");
-      const srInput = document.getElementById("dist-entry-sr");
-
-      if (idInput) idInput.value = "";
-      if (titleEl) titleEl.textContent = "📦 Work Distribution Entry";
-      if (styleInput) styleInput.value = "";
-      if (contInput) contInput.value = "";
-      if (pcsInput) pcsInput.value = "";
-      if (rateInput) rateInput.value = "";
-      if (totalInput) totalInput.value = "Rs. 0";
-      if (itemInput) itemInput.value = "SHIRT";
-      if (floorInput) floorInput.value = "";
-      if (remarksInput) remarksInput.value = "";
-
-      // Distribution date remains untouched, auto-increment SR NO for next entry
-      if (srInput) {
-        const allList = window.db.getWorkDistribution();
-        srInput.value = allList.length + 1;
-      }
-
-      // Next entry ke liye Style Code text box par focus
-      if (styleInput) {
-        styleInput.focus();
-        styleInput.select();
-      }
+      showToast(`✓ Saved Distribution (${styleCode} • ${contractor})`, "success");
     }
+
+    localStorage.setItem("craftflow_active_dist_period", periodStr);
+    closeModal("modal-distribution-entry");
+    populateDistributionPeriods();
+    renderAll();
   } catch (err) {
-    showToast(`Error: ${err.message}`, "error");
+    showToast(`Error saving distribution entry: ${err.message}`, "error");
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
 async function deleteDistributionEntryAction(id) {
   if (!window.db.canUserPerformAction("can_delete")) {
-    showToast("Permission Denied: You cannot delete distribution entries.", "error");
+    showToast("Permission Denied: You do not have permission to delete distribution entries.", "error");
     return;
   }
-
-  const all = window.db.getWorkDistribution();
-  const numId = Number(id);
-  const item = all.find(e => Number(e.id) === numId || String(e.id) === String(id));
+  const item = window.db.getWorkDistribution().find(w => Number(w.id) === Number(id));
   if (item && window.db.isDistributionPeriodLocked && window.db.isDistributionPeriodLocked(item.period || item.dist_date)) {
-    showToast(`🔒 Distribution Sheet "${item.period || item.dist_date}" is Locked! Unlock it from Sheet Setup to delete entries.`, "error");
+    showToast(`🔒 Distribution Sheet "${item.period || item.dist_date}" is Locked!`, "error");
     return;
   }
-  const styleLabel = item ? `Style ${item.style_code} (${item.contractor_name})` : "this distribution entry";
-
-  if (confirm(`Move ${styleLabel} to Trash?\nYou can restore it anytime from the Trash tab.`)) {
+  const desc = item ? `Style ${item.style_code} [${item.item || "SHIRT"}] (${item.contractor_name})` : "this distribution entry";
+  if (confirm(`Move ${desc} to Trash?\nYou can restore it anytime from the Trash tab.`)) {
     try {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteWorkDistributionEntry(id);
-      showToast(`✓ Moved ${styleLabel} to Trash!`, "info", {
+      renderAll();
+      showToast("Distribution entry moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
           if (trashed && trashed.id) {
             await window.db.restoreFromTrash(trashed.id);
             renderAll();
-            showToast(`${styleLabel} restored!`, "success");
+            showToast("Distribution entry restored!", "success");
           }
         }
       });
-      renderAll();
     } catch (err) {
-      showToast(`Error deleting entry: ${err.message}`, "error");
+      showToast(`Error deleting distribution entry: ${err.message}`, "error");
     }
   }
 }
+window.deleteDistributionEntryAction = deleteDistributionEntryAction;
 
 function resetDistSetupFormToNew() {
   const setupId = document.getElementById("dist-setup-id");
@@ -13228,6 +13745,9 @@ function renderTrashView() {
     } else if (item.entity_type === "designer_sample") {
       badgeClass = "badge-trash-dispatch";
       badgeLabel = "🎨 Designer Pcs";
+    } else if (item.entity_type === "pending_manual") {
+      badgeClass = "badge-trash-distribution";
+      badgeLabel = "⏳ Pending Style";
     } else if (item.entity_type === "master") {
       badgeClass = "badge-trash-master";
       badgeLabel = "📦 Master Style";
@@ -14702,6 +15222,76 @@ const WHATSAPP_SHEET_DEFS = {
       { id: "qty", label: "QTY", default: true, align: "right", width: 70, isNumeric: true, get: (r) => r.qty },
       { id: "stock_status", label: "STOCK STATUS", default: true, align: "center", width: 135, get: (r) => r.stock_status },
       { id: "remarks", label: "REMARKS", default: true, align: "left", width: 160, get: (r) => r.remarks }
+    ]
+  },
+
+  pending_styles: {
+    id: "pending_styles",
+    title: "PENDING STYLES & ZERO-CHALLAN TRACKER",
+    subtitle: "Distributed (Not Received) & Arrived (0 Stock Challan) Styles",
+    getDatePeriod() {
+      return new Date().toLocaleDateString("en-GB");
+    },
+    getContractors() {
+      const rows = (window.db && window.db.getPendingStylesPipeline) ? window.db.getPendingStylesPipeline() : [];
+      const set = new Set();
+      rows.forEach(r => {
+        if (r.contractor_name && r.contractor_name !== "-" && r.contractor_name.toLowerCase() !== "unassigned") {
+          set.add(r.contractor_name.trim());
+        }
+      });
+      return Array.from(set).sort();
+    },
+    getData(contractorFilter = "all") {
+      const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
+      let list = syncWithPage
+        ? getFilteredPendingStyles().list
+        : ((window.db && window.db.getPendingStylesPipeline) ? window.db.getPendingStylesPipeline().filter(r => !r.is_resolved && r.stage !== "resolved") : []);
+
+      if (contractorFilter && contractorFilter !== "all") {
+        list = list.filter(item => (item.contractor_name || "").toLowerCase().includes(contractorFilter.toLowerCase()));
+      }
+
+      const stageMap = {
+        not_received: "Not Received",
+        no_challan: "0 Stock Challan",
+        dispatched_ready: "Challan Sent",
+        resolved: "Resolved",
+        manual_hold: "Manual Pending"
+      };
+
+      const rows = list.map((item, idx) => ({
+        sr_no: idx + 1,
+        stage_label: (stageMap[item.stage] || item.stage) + (item.is_manual ? " (M)" : ""),
+        style_code: item.style_code || "",
+        category: item.category || "Shirt",
+        contractor_name: item.contractor_name || "Unassigned",
+        ref_date: item.ref_date || "-",
+        expected_qty: Number(item.expected_qty) || 0,
+        received_qty: Number(item.received_qty) || 0,
+        dispatch_qty: Number(item.dispatch_qty) || 0,
+        remarks: item.remarks || "-"
+      }));
+
+      const totals = {
+        expected_qty: rows.reduce((s, r) => s + (Number(r.expected_qty) || 0), 0),
+        received_qty: rows.reduce((s, r) => s + (Number(r.received_qty) || 0), 0),
+        dispatch_qty: rows.reduce((s, r) => s + (Number(r.dispatch_qty) || 0), 0)
+      };
+
+      return { rows, totals, filterDesc: contractorFilter && contractorFilter !== "all" ? `Contractor: ${contractorFilter}` : "" };
+    },
+    columns: [
+      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
+      { id: "stage_label", label: "STAGE", default: true, align: "center", width: 135, get: (r) => r.stage_label },
+      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
+      { id: "category", label: "CATEGORY", default: true, align: "center", width: 90, get: (r) => r.category },
+      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
+      { id: "ref_date", label: "DATE", default: true, align: "center", width: 100, get: (r) => r.ref_date },
+      { id: "expected_qty", label: "DIST/CUT QTY", default: true, align: "right", width: 95, isNumeric: true, get: (r) => r.expected_qty },
+      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.received_qty },
+      { id: "dispatch_qty", label: "CHALLAN", default: true, align: "right", width: 80, isNumeric: true, isBalance: true, get: (r) => r.dispatch_qty },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 150, get: (r) => r.remarks }
     ]
   },
 

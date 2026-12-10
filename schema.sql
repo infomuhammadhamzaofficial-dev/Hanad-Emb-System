@@ -182,3 +182,21 @@ CREATE TABLE IF NOT EXISTS contractor_parchas (
 CREATE INDEX IF NOT EXISTS idx_parcha_cont ON contractor_parchas(contractor_name);
 CREATE INDEX IF NOT EXISTS idx_parcha_no ON contractor_parchas(parcha_no);
 
+-- 11. Pending Styles Manual Entries
+CREATE TABLE IF NOT EXISTS pending_style_manual (
+    id SERIAL PRIMARY KEY,
+    sr_no INT,
+    entry_date TEXT NOT NULL DEFAULT '',
+    style_code VARCHAR(100) NOT NULL,
+    category VARCHAR(50) NOT NULL DEFAULT 'Shirt',
+    contractor_name VARCHAR(100) DEFAULT '',
+    qty INT NOT NULL DEFAULT 0,
+    pending_stage VARCHAR(50) NOT NULL DEFAULT 'not_received',
+    floor VARCHAR(50) DEFAULT '',
+    remarks TEXT DEFAULT '',
+    is_resolved BOOLEAN NOT NULL DEFAULT FALSE,
+    resolved_date TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+

@@ -1111,13 +1111,7 @@ body {
   box-sizing: border-box;
   border-top: 1px solid var(--border-color);
   background: var(--bg-nav-row);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-
-.header-nav-row::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
 }
 
 .header-nav-container {
@@ -1134,16 +1128,40 @@ body {
 .nav-tabs {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.22rem;
   background: var(--bg-card);
-  padding: 0.2rem 0.35rem;
+  padding: 0.22rem 0.35rem;
   border-radius: var(--radius-md);
   border: 1.5px solid var(--border-color);
   flex-shrink: 0;
   max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.nav-tabs::-webkit-scrollbar {
+  height: 6px;
+}
+
+.nav-tabs::-webkit-scrollbar-track {
+  background: var(--bg-surface);
+  border-radius: 999px;
+  margin: 0 6px;
+}
+
+.nav-tabs::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 999px;
+}
+
+.nav-tabs::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
 }
 
 .nav-tabs:hover {
@@ -10285,4 +10303,98 @@ html[data-theme="light"] #table-rate-approval tbody tr.cf-row-selected td:not([c
 
 body.is-printing-parcha .app-footer {
   display: none !important;
+}
+
+/* ==================================================================== */
+/* PENDING STYLES & ZERO-CHALLAN TRACKER BADGES                         */
+/* ==================================================================== */
+.ps-stage-not-received {
+  background: rgba(244, 63, 94, 0.14);
+  color: #fb7185;
+  border: 1px solid rgba(244, 63, 94, 0.38);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ps-stage-no-challan {
+  background: rgba(14, 165, 233, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(14, 165, 233, 0.38);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ps-stage-dispatched {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ps-stage-resolved {
+  background: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ps-stage-manual-hold {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ps-source-manual {
+  background: rgba(168, 85, 247, 0.14);
+  color: #c084fc;
+  border: 1px solid rgba(168, 85, 247, 0.38);
+  font-weight: 700;
+  font-size: 0.68rem;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+[data-theme="light"] .ps-stage-not-received {
+  background: #ffe4e6;
+  color: #be123c;
+  border-color: #fda4af;
+}
+
+[data-theme="light"] .ps-stage-no-challan {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+[data-theme="light"] .ps-stage-dispatched,
+[data-theme="light"] .ps-stage-resolved {
+  background: #d1fae5;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+[data-theme="light"] .ps-stage-manual-hold {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+[data-theme="light"] .ps-source-manual {
+  background: #f3e8ff;
+  color: #7e22ce;
+  border-color: #d8b4fe;
 }
