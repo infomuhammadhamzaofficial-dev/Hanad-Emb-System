@@ -199,4 +199,14 @@ CREATE TABLE IF NOT EXISTS pending_style_manual (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 12. Pending Styles Inline Remarks (Auto-Saved Notes)
+CREATE TABLE IF NOT EXISTS pending_style_notes (
+    id SERIAL PRIMARY KEY,
+    style_code VARCHAR(100) NOT NULL,
+    category VARCHAR(50) NOT NULL DEFAULT 'Shirt',
+    remarks TEXT DEFAULT '',
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(style_code, category)
+);
+
 

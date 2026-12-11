@@ -31,7 +31,8 @@ const DB_KEYS = {
   CONTRACTOR_PAY_SPLITS: "hand_emb_contractor_pay_splits_v1",
   CONTRACTOR_ADVANCES: "hand_emb_contractor_advances_v1",
   CONTRACTOR_COMM_SETTINGS: "hand_emb_contractor_comm_settings_v1",
-  PENDING_MANUAL: "hand_emb_pending_manual_v1"
+  PENDING_MANUAL: "hand_emb_pending_manual_v1",
+  PENDING_NOTES: "hand_emb_pending_notes_v1"
 };
 
 // ====================================================================
@@ -3543,6 +3544,325 @@ class DatabaseService {
     return trashItem;
   }
 
+  _normPendingCategory(raw) {
+    const clean = (raw || "Shirt").trim();
+    const upper = clean.toUpperCase();
+    if (upper === "SHIRT") return "Shirt";
+    if (upper === "DUPATTA") return "Dupatta";
+    if (upper === "TROUSER") return "Trouser";
+    if (upper === "GALA") return "Gala";
+    if (upper === "SLEEVE") return "Sleeve";
+    return _formatProperCase(clean) || "Shirt";
+  }
+
+  getPendingStyleNotes() {
+    return this._getCached(DB_KEYS.PENDING_NOTES, () => {
+      return this._memCache[DB_KEYS.PENDING_NOTES] || [];
+    });
+  }
+
+  savePendingStyleNotes(list) {
+    this._bumpMutationVersion();
+    this._setCached(DB_KEYS.PENDING_NOTES, list || []);
+    this.triggerAutoSyncIfEnabled();
+  }
+
+  async ensureNeonPendingNotesTable() {
+    const cfg = this.getConfig();
+    if (!cfg.neonConnectionString && !cfg.neonEndpointUrl) return;
+    await this.executeNeonQuery(
+      `CREATE TABLE IF NOT EXISTS pending_style_notes (
+        id SERIAL PRIMARY KEY,
+        style_code VARCHAR(100) NOT NULL,
+        category VARCHAR(50) NOT NULL DEFAULT 'Shirt',
+        remarks TEXT DEFAULT '',
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(style_code, category)
+      );`
+    );
+  }
+
+  async pushPendingNoteToNeonAsync(note) {
+    const cfg = this.getConfig();
+    if (!cfg.neonConnectionString && !cfg.neonEndpointUrl) return;
+    try {
+      await this.ensureNeonPendingNotesTable();
+      await this.executeNeonQuery(
+        `INSERT INTO pending_style_notes (style_code, category, remarks, updated_at)
+         VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+         ON CONFLICT (style_code, category) DO UPDATE SET
+           remarks = EXCLUDED.remarks,
+           updated_at = CURRENT_TIMESTAMP;`,
+        [
+          (note.style_code || '').trim().toUpperCase(),
+          this._normPendingCategory(note.category || 'Shirt'),
+          note.remarks != null ? String(note.remarks) : ''
+        ]
+      );
+    } catch (err) {
+      console.error("Neon pushPendingNote error:", err);
+      throw err;
+    }
+  }
+
+  async savePendingStyleNote(styleCode, category, remarks, options = {}) {
+    this._bumpMutationVersion();
+    const styleUpper = (styleCode || "").trim().toUpperCase();
+    if (!styleUpper) return null;
+    const catDisplay = this._normPendingCategory(category || "Shirt");
+    const catUpper = catDisplay.toUpperCase();
+    const cleanRemarks = String(remarks ?? "").trim();
+
+    const list = Array.isArray(this.getPendingStyleNotes()) ? [...this.getPendingStyleNotes()] : [];
+    const idx = list.findIndex(n =>
+      (n.style_code || "").trim().toUpperCase() === styleUpper &&
+      this._normPendingCategory(n.category || "Shirt").toUpperCase() === catUpper
+    );
+
+    const record = {
+      id: idx >= 0 && list[idx].id ? list[idx].id : undefined,
+      style_code: styleUpper,
+      category: catDisplay,
+      remarks: cleanRemarks,
+      updated_at: new Date().toISOString()
+    };
+
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...record };
+    } else {
+      list.unshift(record);
+    }
+    this._setCached(DB_KEYS.PENDING_NOTES, list);
+
+    const cfg = this.getConfig();
+    if (!options.skipNeon && (cfg.neonConnectionString || cfg.neonEndpointUrl)) {
+      await this.pushPendingNoteToNeonAsync(record);
+    }
+
+    try {
+      localStorage.setItem("craftflow_last_mutation", Date.now().toString());
+    } catch (e) { }
+    return record;
+  }
+
+  async undoAddedRecord(entityType, record, options = {}) {
+    if (!record) return false;
+    this._bumpMutationVersion();
+    const cfg = this.getConfig();
+    const hasNeon = Boolean(cfg.neonConnectionString || cfg.neonEndpointUrl);
+
+    if (entityType === "receiving") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM receiving_log WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getReceivingLogs().filter(r => Number(r.id) !== id);
+      this.saveReceivingLogs(filtered);
+      const masterRecord = this.recalculateMasterForStyleAndCategory(record.style_code, record.category);
+      const stillHasLogs = filtered.some(r =>
+        (r.style_code || '').trim().toUpperCase() === (record.style_code || '').trim().toUpperCase() &&
+        (r.category || 'Shirt').trim().toUpperCase() === (record.category || 'Shirt').trim().toUpperCase()
+      ) || this.getDispatchLogs().some(d =>
+        (d.style_code || '').trim().toUpperCase() === (record.style_code || '').trim().toUpperCase() &&
+        (d.category || 'Shirt').trim().toUpperCase() === (record.category || 'Shirt').trim().toUpperCase()
+      );
+      if (options.removeEmptyMaster && !stillHasLogs && masterRecord) {
+        const mList = this.getMasterInventory().filter(m => Number(m.id) !== Number(masterRecord.id));
+        this.saveMasterInventory(mList);
+        if (hasNeon) {
+          await this.executeNeonQuery("DELETE FROM master_inventory WHERE id = $1;", [Number(masterRecord.id) || 0]).catch(() => null);
+        }
+      } else if (hasNeon && masterRecord) {
+        await this.syncMasterRecordToNeon(masterRecord).catch(() => null);
+      }
+      this.clearCache();
+      return true;
+    }
+
+    if (entityType === "dispatch") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM dispatch_log WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getDispatchLogs().filter(d => Number(d.id) !== id);
+      this.saveDispatchLogs(filtered);
+      const masterRecord = this.recalculateMasterForStyleAndCategory(record.style_code, record.category);
+      const stillHasLogs = this.getReceivingLogs().some(r =>
+        (r.style_code || '').trim().toUpperCase() === (record.style_code || '').trim().toUpperCase() &&
+        (r.category || 'Shirt').trim().toUpperCase() === (record.category || 'Shirt').trim().toUpperCase()
+      ) || filtered.some(d =>
+        (d.style_code || '').trim().toUpperCase() === (record.style_code || '').trim().toUpperCase() &&
+        (d.category || 'Shirt').trim().toUpperCase() === (record.category || 'Shirt').trim().toUpperCase()
+      );
+      if (options.removeEmptyMaster && !stillHasLogs && masterRecord) {
+        const mList = this.getMasterInventory().filter(m => Number(m.id) !== Number(masterRecord.id));
+        this.saveMasterInventory(mList);
+        if (hasNeon) {
+          await this.executeNeonQuery("DELETE FROM master_inventory WHERE id = $1;", [Number(masterRecord.id) || 0]).catch(() => null);
+        }
+      } else if (hasNeon && masterRecord) {
+        await this.syncMasterRecordToNeon(masterRecord).catch(() => null);
+      }
+      this.clearCache();
+      return true;
+    }
+
+    if (entityType === "distribution") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM work_distribution WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getWorkDistribution().filter(w => Number(w.id) !== id);
+      this.saveWorkDistribution(filtered);
+      return true;
+    }
+
+    if (entityType === "designer_sample") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM designer_samples WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getDesignerSamples().filter(d => Number(d.id) !== id);
+      this.saveDesignerSamples(filtered);
+      return true;
+    }
+
+    if (entityType === "pending_manual") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM pending_style_manual WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getPendingManualEntries().filter(p => Number(p.id) !== id);
+      this.savePendingManualEntries(filtered);
+      return true;
+    }
+
+    if (entityType === "payment") {
+      const id = Number(record.id);
+      if (hasNeon) {
+        await this.executeNeonQuery("DELETE FROM payment_sheet WHERE id = $1;", [id]).catch(() => null);
+      }
+      const filtered = this.getPaymentSheets().filter(p => Number(p.id) !== id);
+      this.savePaymentSheets(filtered);
+      return true;
+    }
+
+    if (entityType === "final_style") {
+      const cleanCode = (record.style_code || "").trim().toUpperCase();
+      const cleanCat = (record.category || "Shirt").trim().toUpperCase();
+      const reportDate = record.report_date || this.getReportDate() || new Date().toISOString().split("T")[0];
+      const filtered = this.getFinalStyles().filter(f =>
+        !((f.style_code || "").trim().toUpperCase() === cleanCode &&
+          (f.category || "Shirt").trim().toUpperCase() === cleanCat)
+      ).map((f, idx) => ({ ...f, s_no: idx + 1 }));
+      this.saveFinalStyles(filtered);
+      if (hasNeon && cleanCode) {
+        await this.executeNeonQuery(
+          "DELETE FROM final_style_report WHERE report_date = $1::date AND UPPER(TRIM(style_code)) = UPPER(TRIM($2)) AND UPPER(TRIM(category)) = UPPER(TRIM($3));",
+          [reportDate, cleanCode, (record.category || "Shirt").trim()]
+        ).catch(() => null);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  async redoAddedRecord(entityType, record) {
+    if (!record) return false;
+    this._bumpMutationVersion();
+    const copy = JSON.parse(JSON.stringify(record));
+    const cfg = this.getConfig();
+    const hasNeon = Boolean(cfg.neonConnectionString || cfg.neonEndpointUrl);
+
+    if (entityType === "receiving") {
+      this.untrackDeletedRecord("receiving", copy.id);
+      const list = this.getReceivingLogs().filter(r => Number(r.id) !== Number(copy.id));
+      list.unshift(copy);
+      this.saveReceivingLogs(list);
+      const masterRecord = this.recalculateMasterForStyleAndCategory(copy.style_code, copy.category, {
+        cut_qty: copy.cut_qty,
+        contractor_name: copy.contractor_name,
+        date_receive: copy.date_receive,
+        challan_rec: copy.challan_rec,
+        remarks: copy.remarks
+      });
+      if (hasNeon) {
+        await this.pushReceivingLogToNeonAsync(copy, masterRecord);
+      }
+      this.clearCache();
+      return copy;
+    }
+
+    if (entityType === "dispatch") {
+      this.untrackDeletedRecord("dispatch", copy.id);
+      const list = this.getDispatchLogs().filter(d => Number(d.id) !== Number(copy.id));
+      list.unshift(copy);
+      this.saveDispatchLogs(list);
+      const masterRecord = this.recalculateMasterForStyleAndCategory(copy.style_code, copy.category, {
+        contractor_name: copy.contractor_name,
+        date_dispatch: copy.date_dispatch,
+        challan_dis: copy.challan_dis,
+        remarks: copy.remarks
+      });
+      if (hasNeon) {
+        await this.pushDispatchLogToNeonAsync(copy, masterRecord);
+      }
+      this.clearCache();
+      return copy;
+    }
+
+    if (entityType === "distribution") {
+      this.untrackDeletedRecord("distribution", copy.id);
+      const list = this.getWorkDistribution().filter(w => Number(w.id) !== Number(copy.id));
+      list.push(copy);
+      this.saveWorkDistribution(list);
+      if (hasNeon) {
+        await this.pushWorkDistributionEntryToNeon(copy).catch(() => null);
+      }
+      return copy;
+    }
+
+    if (entityType === "designer_sample") {
+      this.untrackDeletedRecord("designer_sample", copy.id);
+      const list = this.getDesignerSamples().filter(d => Number(d.id) !== Number(copy.id));
+      list.unshift(copy);
+      this.saveDesignerSamples(list);
+      if (hasNeon) {
+        await this.pushDesignerSampleToNeonAsync(copy).catch(() => null);
+      }
+      return copy;
+    }
+
+    if (entityType === "pending_manual") {
+      this.untrackDeletedRecord("pending_manual", copy.id);
+      const list = this.getPendingManualEntries().filter(p => Number(p.id) !== Number(copy.id));
+      list.unshift(copy);
+      this.savePendingManualEntries(list);
+      if (hasNeon) {
+        await this.pushPendingManualToNeonAsync(copy).catch(() => null);
+      }
+      return copy;
+    }
+
+    if (entityType === "payment") {
+      this.untrackDeletedRecord("payment", copy.id);
+      const list = this.getPaymentSheets().filter(p => Number(p.id) !== Number(copy.id));
+      list.unshift(copy);
+      this.savePaymentSheets(list);
+      if (hasNeon) {
+        await this.syncPaymentSheetToNeon(copy).catch(() => null);
+      }
+      return copy;
+    }
+
+    if (entityType === "final_style") {
+      return this.addFinalStyle(copy.style_code, copy.category, copy.time_remarks || "");
+    }
+
+    return false;
+  }
+
   /**
    * Computes live pending styles across Work Distribution, Receiving Log,
    * Dispatch Log, Master Inventory, and Manual Entries.
@@ -3553,17 +3873,17 @@ class DatabaseService {
     const disLogs = (typeof this.getDispatchLogs === "function") ? this.getDispatchLogs() : [];
     const masterList = (typeof this.getMasterInventory === "function") ? this.getMasterInventory() : [];
     const manualList = this.getPendingManualEntries();
+    const notesList = this.getPendingStyleNotes();
 
-    const normCatDisplay = (raw) => {
-      const clean = (raw || "Shirt").trim();
-      const upper = clean.toUpperCase();
-      if (upper === "SHIRT") return "Shirt";
-      if (upper === "DUPATTA") return "Dupatta";
-      if (upper === "TROUSER") return "Trouser";
-      if (upper === "GALA") return "Gala";
-      if (upper === "SLEEVE") return "Sleeve";
-      return _formatProperCase(clean) || "Shirt";
-    };
+    const normCatDisplay = (raw) => this._normPendingCategory(raw);
+
+    const notesMap = new Map();
+    notesList.forEach(n => {
+      const styleUpper = (n.style_code || "").trim().toUpperCase();
+      if (!styleUpper) return;
+      const catUpper = normCatDisplay(n.category || "Shirt").toUpperCase();
+      notesMap.set(`${styleUpper}:::${catUpper}`, n);
+    });
 
     const distMap = new Map();
     workDist.forEach(w => {
@@ -3740,6 +4060,10 @@ class DatabaseService {
         // Check if there is an active manual note for this same style+category
         const activeManual = mans.find(x => !x.is_resolved) || null;
         const resolvedManuals = mans.filter(x => Boolean(x.is_resolved));
+        const customNote = notesMap.get(key);
+        const resolvedRemarks = customNote
+          ? (customNote.remarks || "")
+          : [activeManual && activeManual.remarks ? activeManual.remarks : "", uniqueAutoRemarks].filter(Boolean).join(" • ");
 
         rows.push({
           row_key: `auto:::${key}`,
@@ -3763,7 +4087,7 @@ class DatabaseService {
           expected_qty: distQty || cutQty || (activeManual ? (parseInt(activeManual.qty, 10) || 0) : 0),
           received_qty: recQty,
           dispatch_qty: disQty,
-          remarks: [activeManual && activeManual.remarks ? activeManual.remarks : "", uniqueAutoRemarks].filter(Boolean).join(" • ")
+          remarks: resolvedRemarks
         });
 
         resolvedManuals.forEach(rm => {
@@ -7461,6 +7785,15 @@ class DatabaseService {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );`,
 
+      `CREATE TABLE IF NOT EXISTS pending_style_notes (
+        id SERIAL PRIMARY KEY,
+        style_code VARCHAR(100) NOT NULL,
+        category VARCHAR(50) NOT NULL DEFAULT 'Shirt',
+        remarks TEXT DEFAULT '',
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(style_code, category)
+      );`,
+
       `CREATE INDEX IF NOT EXISTS idx_trash_type ON trash_items(entity_type);`
     ];
 
@@ -7479,7 +7812,7 @@ class DatabaseService {
     const cfg = this.getConfig();
     if (!cfg.neonConnectionString && !cfg.neonEndpointUrl) return { success: false, error: "No connection string" };
 
-    const TARGET_SCHEMA_VER = "57";
+    const TARGET_SCHEMA_VER = "58";
     try {
       if (!force && typeof localStorage !== "undefined" && localStorage.getItem("craftflow_schema_version") === TARGET_SCHEMA_VER) {
         return { success: true, skipped: true };
@@ -7487,9 +7820,10 @@ class DatabaseService {
     } catch (e) { }
 
     try {
-      // Guarantee designer_samples, pending_style_manual and contractor wages tables exist
+      // Guarantee designer_samples, pending_style_manual, pending_style_notes and contractor wages tables exist
       await this.ensureNeonDesignerSamplesTable().catch(e => console.warn("Designer samples table notice:", e.message));
       await this.ensureNeonPendingManualTable().catch(e => console.warn("Pending manual table notice:", e.message));
+      await this.ensureNeonPendingNotesTable().catch(e => console.warn("Pending notes table notice:", e.message));
       await this.ensureNeonContractorWagesTables().catch(e => console.warn("Contractor wages tables notice:", e.message));
 
       // Guarantee deleted_tombstones table is permanently dropped from Neon
@@ -7790,6 +8124,12 @@ class DatabaseService {
         await this.pushPendingManualToNeonAsync(pm).catch(() => null);
       }
 
+      // 11C. Sync Pending Style Inline Remarks to Neon
+      const pendingNotes = this.getPendingStyleNotes();
+      for (const pn of pendingNotes) {
+        await this.pushPendingNoteToNeonAsync(pn).catch(() => null);
+      }
+
       // 12. Sync Contractor Pay Splits & Advances to Neon
       await this.ensureNeonContractorWagesTables().catch(() => null);
       const paySplits = this.getContractorPaySplits();
@@ -7845,7 +8185,8 @@ class DatabaseService {
         paySplitsRes,
         contAdvancesRes,
         commSettingsRes,
-        pendingManualRes
+        pendingManualRes,
+        pendingNotesRes
       ] = await Promise.all([
         this.executeNeonQuery("SELECT * FROM master_inventory ORDER BY sr_no DESC;").catch(e => { console.warn("Neon master fetch:", e); return null; }),
         this.executeNeonQuery("SELECT * FROM contractors ORDER BY name ASC;").catch(e => { console.warn("Neon cont fetch:", e); return null; }),
@@ -7862,7 +8203,8 @@ class DatabaseService {
         this.executeNeonQuery("SELECT * FROM contractor_pay_splits ORDER BY sort_order ASC, id ASC;").catch(() => null),
         this.executeNeonQuery("SELECT * FROM contractor_advances ORDER BY entry_date DESC, id DESC;").catch(() => null),
         this.executeNeonQuery("SELECT * FROM contractor_period_comm_settings ORDER BY updated_at DESC;").catch(() => null),
-        this.executeNeonQuery("SELECT * FROM pending_style_manual ORDER BY id DESC;").catch(() => null)
+        this.executeNeonQuery("SELECT * FROM pending_style_manual ORDER BY id DESC;").catch(() => null),
+        this.executeNeonQuery("SELECT * FROM pending_style_notes ORDER BY id DESC;").catch(() => null)
       ]);
 
       // Sync race condition protection: if user deleted or edited records locally while query was in-flight, abort write
@@ -7887,6 +8229,7 @@ class DatabaseService {
       const rawContAdvancesRows = contAdvancesRes?.rows || (Array.isArray(contAdvancesRes) ? contAdvancesRes : null);
       const rawCommSettingsRows = commSettingsRes?.rows || (Array.isArray(commSettingsRes) ? commSettingsRes : null);
       const rawPendingManualRows = pendingManualRes?.rows || (Array.isArray(pendingManualRes) ? pendingManualRes : null);
+      const rawPendingNotesRows = pendingNotesRes?.rows || (Array.isArray(pendingNotesRes) ? pendingNotesRes : null);
 
       // 1. Contractors
       let cleanContRows = [];
@@ -8208,6 +8551,18 @@ class DatabaseService {
           resolved_date: pm.resolved_date || ''
         }));
         this._setCached(DB_KEYS.PENDING_MANUAL, pmRows);
+      }
+
+      // 15. Pending Style Inline Remarks
+      if (Array.isArray(rawPendingNotesRows)) {
+        const pnRows = rawPendingNotesRows.map(pn => ({
+          id: pn.id ? Number(pn.id) : undefined,
+          style_code: (pn.style_code || '').trim().toUpperCase(),
+          category: this._normPendingCategory(pn.category || 'Shirt'),
+          remarks: pn.remarks != null ? String(pn.remarks) : '',
+          updated_at: pn.updated_at || ''
+        })).filter(n => !!n.style_code);
+        this._setCached(DB_KEYS.PENDING_NOTES, pnRows);
       }
 
       // Rebuild master aggregations silently without falsely bumping local mutation counters

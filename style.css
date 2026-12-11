@@ -10398,3 +10398,79 @@ body.is-printing-parcha .app-footer {
   color: #7e22ce;
   border-color: #d8b4fe;
 }
+
+/* ==================================================================== */
+/* HEADER UNDO / REDO CONTROLS & PENDING INLINE AUTO-SAVE REMARKS        */
+/* ==================================================================== */
+.undo-redo-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn-undo-redo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: calc(var(--radius-md) - 2px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease, transform 0.1s ease;
+}
+
+.btn-undo-redo:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.btn-undo-redo:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn-undo-redo:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+[data-theme="light"] .btn-undo-redo:hover:not(:disabled) {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.ps-remark-input {
+  min-width: 155px;
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 4px 8px;
+}
+
+.inline-remark-input.is-saved {
+  border-color: #10b981 !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+}
+
+@media (max-width: 767px) {
+  .undo-redo-group {
+    padding: 1px;
+  }
+  .btn-undo-redo {
+    height: 28px;
+    padding: 0 7px;
+  }
+  .btn-undo-redo .undo-redo-label {
+    display: none;
+  }
+}

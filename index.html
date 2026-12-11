@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=87">
+  <link rel="stylesheet" href="style.css?v=88">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -166,6 +166,24 @@
 
       <!-- Header Actions -->
       <div class="header-actions">
+        <!-- Global Undo / Redo Controls -->
+        <div class="undo-redo-group" role="group" aria-label="Undo and Redo actions">
+          <button class="btn btn-icon btn-undo-redo" id="btn-global-undo" type="button" title="Undo last change (Ctrl+Z)" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 14 4 9l5-5"></path>
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"></path>
+            </svg>
+            <span class="undo-redo-label">Undo</span>
+          </button>
+          <button class="btn btn-icon btn-undo-redo" id="btn-global-redo" type="button" title="Redo change (Ctrl+Y)" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m15 14 5-5-5-5"></path>
+              <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"></path>
+            </svg>
+            <span class="undo-redo-label">Redo</span>
+          </button>
+        </div>
+
         <!-- Neon Cloud Pill -->
         <div class="neon-status-pill" id="neon-quick-status" title="Neon PostgreSQL Cloud Sync">
           <span class="status-dot" id="neon-status-dot"></span>
@@ -2065,6 +2083,10 @@
         <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
           <button class="btn btn-primary btn-sm" id="btn-open-ps-modal">
             ⏳ + Add Manual Style
+          </button>
+
+          <button class="btn btn-secondary btn-sm" id="btn-print-pending-styles" title="Open Print Studio for Pending Styles Sheet">
+            🖨️ Print Sheet
           </button>
 
           <button class="btn btn-secondary btn-sm" id="btn-export-ps-csv">
@@ -4955,7 +4977,8 @@
             <select id="print-sheet-selector" class="app-select" style="width: 100%; font-weight: 700;">
               <option value="master">📦 Master Inventory Status Sheet</option>
               <option value="daily">📋 Daily Running Style Status Sheet</option>
-              <option value="distribution">📦 Work Distribution & Allocation Sheet</option>
+              <option value="distribution">📦 Work Distribution &amp; Allocation Sheet</option>
+              <option value="pending_styles">⏳ Pending Styles &amp; Zero-Challan Sheet</option>
               <option value="payment">💰 Rate Approval & Payment Summary Sheet</option>
             </select>
           </div>
@@ -6398,13 +6421,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=87"></script>
-  <script src="db.js?v=87"></script>
-  <script src="app.js?v=87"></script>
+  <script src="data.js?v=88"></script>
+  <script src="db.js?v=88"></script>
+  <script src="app.js?v=88"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=87').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=88').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

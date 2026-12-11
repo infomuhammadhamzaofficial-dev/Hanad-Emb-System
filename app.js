@@ -25,6 +25,7 @@ function initApp() {
   try { initDesignerSampleModal(); } catch (e) { console.error("Designer Modal init error:", e); }
   try { initPendingStylesView(); } catch (e) { console.error("Pending Styles init error:", e); }
   try { initPendingStyleModal(); } catch (e) { console.error("Pending Style Modal init error:", e); }
+  try { initGlobalUndoRedo(); } catch (e) { console.error("Undo/Redo init error:", e); }
   try { initFinalStyleView(); } catch (e) { console.error("Final Style init error:", e); }
   try { initContractorsView(); } catch (e) { console.error("Contractors init error:", e); }
   try { initPaymentSheetView(); } catch (e) { console.error("Payment Sheet init error:", e); }
@@ -67,6 +68,7 @@ function initApp() {
       switchTab(targetInitialTab);
       applyUserPermissions(currentUser);
       renderAll();
+      try { if (typeof updateUndoRedoButtonsUI === "function") updateUndoRedoButtonsUI(); } catch (e) { }
       checkNeonStatus();
       startLiveNeonConnection();
       initInactivityTimer();
@@ -2094,6 +2096,7 @@ async function deleteReceivingLogEntry(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteReceivingLog(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Receiving (${item ? item.style_code : "#" + id})`, trashed, () => window.db.deleteReceivingLog(id));
       showToast("Receiving challan moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
@@ -2363,6 +2366,7 @@ async function deleteDispatchLogEntry(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteDispatchLog(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Dispatch (${item ? item.style_code : "#" + id})`, trashed, () => window.db.deleteDispatchLog(id));
       showToast("Dispatch challan moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
@@ -2716,10 +2720,21 @@ async function handleSaveDesignerSample(keepOpenForNext = false) {
     };
 
     if (idVal) {
-      await window.db.updateDesignerSample(Number(idVal), payload);
+      const beforeRec = window.db.getDesignerSamples().find(d => Number(d.id) === Number(idVal));
+      const beforeSnap = beforeRec ? JSON.parse(JSON.stringify(beforeRec)) : null;
+      const updatedRec = await window.db.updateDesignerSample(Number(idVal), payload);
+      const afterSnap = updatedRec ? JSON.parse(JSON.stringify(updatedRec)) : JSON.parse(JSON.stringify(payload));
+      if (beforeSnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Designer (${styleCode})`,
+          undo: async () => { await window.db.updateDesignerSample(Number(idVal), beforeSnap); },
+          redo: async () => { await window.db.updateDesignerSample(Number(idVal), afterSnap); }
+        });
+      }
       showToast(`✓ Updated Designer Entry (${styleCode} - ${itemType})`, "success");
     } else {
-      await window.db.addDesignerSample(payload);
+      const savedRec = await window.db.addDesignerSample(payload);
+      pushAddRecordHistory(`Add Designer (${styleCode})`, "designer_sample", savedRec);
       showToast(`✓ Saved Designer Entry (${styleCode} - ${itemType})`, "success");
     }
 
@@ -2771,7 +2786,19 @@ async function toggleDesignerSampleStockAction(id) {
   }
   try {
     window.lastUserActionTime = Date.now();
+    const beforeRec = window.db.getDesignerSamples().find(d => Number(d.id) === Number(id));
+    const prevMoved = beforeRec ? Boolean(beforeRec.moved_to_stock) : false;
+    const prevDate = beforeRec ? (beforeRec.moved_date || "") : "";
     const updated = await window.db.toggleDesignerSampleStockStatus(id);
+    window.undoRedoManager?.record({
+      label: `Designer Stock (${updated.style_code})`,
+      undo: async () => {
+        await window.db.updateDesignerSample(Number(id), { moved_to_stock: prevMoved, moved_date: prevDate });
+      },
+      redo: async () => {
+        await window.db.updateDesignerSample(Number(id), { moved_to_stock: Boolean(updated.moved_to_stock), moved_date: updated.moved_date || "" });
+      }
+    });
     renderDesignerSamples();
     showToast(
       updated.moved_to_stock
@@ -2797,6 +2824,7 @@ async function deleteDesignerSampleAction(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteDesignerSample(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Designer (${item ? item.style_code : "#" + id})`, trashed, () => window.db.deleteDesignerSample(id));
       showToast("Designer entry moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
@@ -2872,6 +2900,10 @@ function initPendingStylesView() {
 
   document.getElementById("btn-open-ps-modal")?.addEventListener("click", () => {
     openPendingStyleModal(null);
+  });
+
+  document.getElementById("btn-print-pending-styles")?.addEventListener("click", () => {
+    openPrintStudio("pending_styles");
   });
 
   document.getElementById("btn-export-ps-csv")?.addEventListener("click", exportPendingStylesToCSV);
@@ -3075,7 +3107,25 @@ function renderPendingStylesView() {
         <td style="text-align: right; font-family: var(--font-mono); font-weight: 700;">${expQty > 0 ? expQty.toLocaleString() : "-"}</td>
         <td class="cell-rec-qty" style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: ${recQty > 0 ? '#38bdf8' : 'var(--text-muted)'};">${recQty.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono);">${disCellHtml}</td>
-        <td style="font-size: 0.78rem; color: var(--text-muted); max-width: 220px;">${escapeHtml(item.remarks || "-")}</td>
+        <td style="max-width: 240px;">
+          ${canEdit
+            ? `<input type="text"
+                      class="inline-remark-input ps-remark-input"
+                      value="${escapeHtml(item.remarks || "")}"
+                      placeholder="+ Click to add remark..."
+                      data-row-key="${escapeHtml(item.row_key)}"
+                      data-style="${escapeHtml(item.style_code)}"
+                      data-cat="${escapeHtml(item.category)}"
+                      data-is-auto="${item.is_auto ? "1" : "0"}"
+                      data-manual-id="${item.manual_id || ""}"
+                      autocomplete="off"
+                      title="Click to type remarks — auto-saves automatically"
+                      onfocus="handlePendingRemarkFocus(this)"
+                      oninput="handlePendingRemarkInput(this)"
+                      onblur="handlePendingRemarkBlur(this)"
+                      onkeydown="handlePendingRemarkKey(event, this, ${idx})">`
+            : `<span style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(item.remarks || "-")}</span>`}
+        </td>
         <td style="text-align: center; white-space: nowrap;">
           <div style="display: flex; gap: 4px; justify-content: center; align-items: center;">
             ${quickFlowBtn}
@@ -3308,10 +3358,21 @@ async function handleSavePendingStyle(keepOpenForNext = false) {
     };
 
     if (idVal) {
-      await window.db.updatePendingManualEntry(Number(idVal), payload);
+      const beforeRec = window.db.getPendingManualEntries().find(p => Number(p.id) === Number(idVal));
+      const beforeSnap = beforeRec ? JSON.parse(JSON.stringify(beforeRec)) : null;
+      const updatedRec = await window.db.updatePendingManualEntry(Number(idVal), payload);
+      const afterSnap = updatedRec ? JSON.parse(JSON.stringify(updatedRec)) : JSON.parse(JSON.stringify(payload));
+      if (beforeSnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Pending Style (${styleCode})`,
+          undo: async () => { await window.db.updatePendingManualEntry(Number(idVal), beforeSnap); },
+          redo: async () => { await window.db.updatePendingManualEntry(Number(idVal), afterSnap); }
+        });
+      }
       showToast(`✓ Updated Pending Style (${styleCode} - ${category})`, "success");
     } else {
-      await window.db.addPendingManualEntry(payload);
+      const savedRec = await window.db.addPendingManualEntry(payload);
+      pushAddRecordHistory(`Add Pending Style (${styleCode})`, "pending_manual", savedRec);
       showToast(`✓ Added Manual Pending Style (${styleCode} - ${category})`, "success");
     }
 
@@ -3385,7 +3446,19 @@ async function togglePendingManualResolvedAction(id) {
   }
   try {
     window.lastUserActionTime = Date.now();
+    const beforeRec = window.db.getPendingManualEntries().find(p => Number(p.id) === Number(id));
+    const prevResolved = beforeRec ? Boolean(beforeRec.is_resolved) : false;
+    const prevResolvedDate = beforeRec ? (beforeRec.resolved_date || "") : "";
     const updated = await window.db.togglePendingManualResolved(id);
+    window.undoRedoManager?.record({
+      label: `${updated.is_resolved ? "Resolve" : "Reopen"} Pending (${updated.style_code})`,
+      undo: async () => {
+        await window.db.updatePendingManualEntry(Number(id), { is_resolved: prevResolved, resolved_date: prevResolvedDate });
+      },
+      redo: async () => {
+        await window.db.updatePendingManualEntry(Number(id), { is_resolved: Boolean(updated.is_resolved), resolved_date: updated.resolved_date || "" });
+      }
+    });
     renderPendingStylesView();
     showToast(
       updated.is_resolved
@@ -3411,6 +3484,7 @@ async function deletePendingManualAction(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deletePendingManualEntry(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Pending Style (${item ? item.style_code : "#" + id})`, trashed, () => window.db.deletePendingManualEntry(id));
       showToast("Manual pending style moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
@@ -3453,6 +3527,359 @@ function openPendingQuickReceiveOrDispatch(styleCode, category, mode = "receivin
   updateModalPreviewBalances();
 }
 window.openPendingQuickReceiveOrDispatch = openPendingQuickReceiveOrDispatch;
+
+// -------------------------------------------------------------
+// PENDING STYLES INLINE AUTO-SAVE REMARKS
+// -------------------------------------------------------------
+const pendingRemarkDrafts = new Map();
+let activePendingRemarkSaveChain = Promise.resolve();
+
+function flashPendingRemarkSaved(el) {
+  if (!el || !el.classList) return;
+  el.classList.add("is-saved");
+  if (el._savedFlashTimer) clearTimeout(el._savedFlashTimer);
+  el._savedFlashTimer = setTimeout(() => {
+    el.classList.remove("is-saved");
+  }, 1100);
+}
+
+async function writePendingRemarkToDb(meta, remarkText) {
+  if (!window.db) return;
+  const cleanText = String(remarkText ?? "").trim();
+  window.lastUserActionTime = Date.now();
+
+  if (meta.isAuto) {
+    await window.db.savePendingStyleNote(meta.styleCode, meta.category, cleanText);
+    if (meta.manualId) {
+      await window.db.updatePendingManualEntry(Number(meta.manualId), { remarks: cleanText }).catch(() => null);
+    }
+  } else if (meta.manualId) {
+    await window.db.updatePendingManualEntry(Number(meta.manualId), { remarks: cleanText });
+  } else {
+    await window.db.savePendingStyleNote(meta.styleCode, meta.category, cleanText);
+  }
+}
+
+function enqueuePendingRemarkSave(meta, targetVal, { isFinalCommit = false, flash = true } = {}) {
+  const cleanTarget = String(targetVal ?? "").trim();
+
+  activePendingRemarkSaveChain = activePendingRemarkSaveChain.then(async () => {
+    try {
+      if (cleanTarget !== String(meta.lastSavedVal ?? "").trim()) {
+        await writePendingRemarkToDb(meta, cleanTarget);
+        meta.lastSavedVal = cleanTarget;
+        if (flash) flashPendingRemarkSaved(meta.el);
+      }
+      if (isFinalCommit && String(meta.lastSavedVal ?? "").trim() !== String(meta.initialVal ?? "").trim()) {
+        const beforeVal = meta.initialVal;
+        const afterVal = meta.lastSavedVal;
+        const snapshotMeta = {
+          styleCode: meta.styleCode,
+          category: meta.category,
+          isAuto: meta.isAuto,
+          manualId: meta.manualId
+        };
+        window.undoRedoManager?.record({
+          label: `Pending Remark (${meta.styleCode})`,
+          undo: async () => { await writePendingRemarkToDb(snapshotMeta, beforeVal); },
+          redo: async () => { await writePendingRemarkToDb(snapshotMeta, afterVal); }
+        });
+        meta.initialVal = afterVal;
+      }
+    } catch (err) {
+      if (typeof showToast === "function") {
+        showToast(`Error auto-saving remark: ${err.message}`, "error");
+      }
+    }
+  });
+
+  return activePendingRemarkSaveChain;
+}
+
+async function flushActivePendingRemarkDraft() {
+  for (const [key, meta] of pendingRemarkDrafts.entries()) {
+    if (meta.timer) {
+      clearTimeout(meta.timer);
+      meta.timer = null;
+    }
+    const currentVal = meta.el ? meta.el.value : meta.lastSavedVal;
+    await enqueuePendingRemarkSave(meta, currentVal, { isFinalCommit: true, flash: false });
+    pendingRemarkDrafts.delete(key);
+  }
+  await activePendingRemarkSaveChain;
+}
+
+function handlePendingRemarkFocus(el) {
+  if (!el) return;
+  const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
+  if (!pendingRemarkDrafts.has(rowKey)) {
+    pendingRemarkDrafts.set(rowKey, {
+      el,
+      rowKey,
+      styleCode: el.dataset.style || "",
+      category: el.dataset.cat || "Shirt",
+      isAuto: el.dataset.isAuto === "1",
+      manualId: el.dataset.manualId || "",
+      initialVal: String(el.value || "").trim(),
+      lastSavedVal: String(el.value || "").trim(),
+      timer: null
+    });
+  }
+}
+window.handlePendingRemarkFocus = handlePendingRemarkFocus;
+
+function handlePendingRemarkInput(el) {
+  if (!el) return;
+  if (!window.db.canUserPerformAction("can_edit")) return;
+  window.lastUserActionTime = Date.now();
+  handlePendingRemarkFocus(el);
+  const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
+  const meta = pendingRemarkDrafts.get(rowKey);
+  if (!meta) return;
+
+  meta.el = el;
+  if (meta.timer) clearTimeout(meta.timer);
+  const valSnapshot = el.value;
+  meta.timer = setTimeout(() => {
+    meta.timer = null;
+    enqueuePendingRemarkSave(meta, valSnapshot, { isFinalCommit: false, flash: true });
+  }, 450);
+}
+window.handlePendingRemarkInput = handlePendingRemarkInput;
+
+function handlePendingRemarkBlur(el) {
+  if (!el) return;
+  const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
+  const meta = pendingRemarkDrafts.get(rowKey);
+  if (!meta) return;
+
+  if (meta.timer) {
+    clearTimeout(meta.timer);
+    meta.timer = null;
+  }
+  const finalVal = el.value;
+  enqueuePendingRemarkSave(meta, finalVal, { isFinalCommit: true, flash: true }).finally(() => {
+    if (document.activeElement !== meta.el) {
+      pendingRemarkDrafts.delete(rowKey);
+    }
+  });
+}
+window.handlePendingRemarkBlur = handlePendingRemarkBlur;
+
+function handlePendingRemarkKey(e, el, idx) {
+  if (!el) return;
+  const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
+  const meta = pendingRemarkDrafts.get(rowKey);
+
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (meta) {
+      if (meta.timer) {
+        clearTimeout(meta.timer);
+        meta.timer = null;
+      }
+      el.value = meta.initialVal;
+      enqueuePendingRemarkSave(meta, meta.initialVal, { isFinalCommit: false, flash: false }).finally(() => {
+        pendingRemarkDrafts.delete(rowKey);
+      });
+    }
+    el.blur();
+    return;
+  }
+
+  if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const allInputs = Array.from(document.querySelectorAll("#tbody-pending-styles .ps-remark-input"));
+    const curIndex = allInputs.indexOf(el);
+    const nextIndex = (e.key === "ArrowUp") ? curIndex - 1 : curIndex + 1;
+    if (meta) {
+      if (meta.timer) {
+        clearTimeout(meta.timer);
+        meta.timer = null;
+      }
+      enqueuePendingRemarkSave(meta, el.value, { isFinalCommit: true, flash: true });
+    }
+    if (curIndex >= 0 && nextIndex >= 0 && nextIndex < allInputs.length) {
+      allInputs[nextIndex].focus();
+      allInputs[nextIndex].select();
+    } else if (e.key === "Enter") {
+      el.blur();
+    }
+  }
+}
+window.handlePendingRemarkKey = handlePendingRemarkKey;
+
+// -------------------------------------------------------------
+// GLOBAL UNDO / REDO MANAGER & SHARED HISTORY HELPERS
+// -------------------------------------------------------------
+class UndoRedoManager {
+  constructor(maxSize = 50) {
+    this.maxSize = maxSize;
+    this.undoStack = [];
+    this.redoStack = [];
+    this._isApplying = false;
+  }
+
+  record(entry) {
+    if (this._isApplying || !entry || typeof entry.undo !== "function" || typeof entry.redo !== "function") return;
+    this.undoStack.push({
+      label: entry.label || "Change",
+      undo: entry.undo,
+      redo: entry.redo
+    });
+    if (this.undoStack.length > this.maxSize) {
+      this.undoStack.shift();
+    }
+    this.redoStack = [];
+    updateUndoRedoButtonsUI();
+  }
+
+  canUndo() {
+    return !this._isApplying && this.undoStack.length > 0;
+  }
+
+  canRedo() {
+    return !this._isApplying && this.redoStack.length > 0;
+  }
+
+  async performUndo() {
+    await flushActivePendingRemarkDraft();
+    if (!this.canUndo()) return false;
+    this._isApplying = true;
+    updateUndoRedoButtonsUI();
+    const action = this.undoStack.pop();
+    try {
+      window.lastUserActionTime = Date.now();
+      await action.undo();
+      this.redoStack.push(action);
+      if (typeof renderAll === "function") renderAll();
+      if (typeof showToast === "function") showToast(`↩️ Undo: ${action.label}`, "info");
+      return true;
+    } catch (err) {
+      this.undoStack.push(action);
+      if (typeof showToast === "function") showToast(`Undo failed: ${err.message}`, "error");
+      return false;
+    } finally {
+      this._isApplying = false;
+      updateUndoRedoButtonsUI();
+    }
+  }
+
+  async performRedo() {
+    await flushActivePendingRemarkDraft();
+    if (!this.canRedo()) return false;
+    this._isApplying = true;
+    updateUndoRedoButtonsUI();
+    const action = this.redoStack.pop();
+    try {
+      window.lastUserActionTime = Date.now();
+      await action.redo();
+      this.undoStack.push(action);
+      if (typeof renderAll === "function") renderAll();
+      if (typeof showToast === "function") showToast(`↪️ Redo: ${action.label}`, "success");
+      return true;
+    } catch (err) {
+      this.redoStack.push(action);
+      if (typeof showToast === "function") showToast(`Redo failed: ${err.message}`, "error");
+      return false;
+    } finally {
+      this._isApplying = false;
+      updateUndoRedoButtonsUI();
+    }
+  }
+}
+
+window.undoRedoManager = new UndoRedoManager(50);
+
+function updateUndoRedoButtonsUI() {
+  const undoBtn = document.getElementById("btn-global-undo");
+  const redoBtn = document.getElementById("btn-global-redo");
+  const mgr = window.undoRedoManager;
+  if (!mgr) return;
+
+  if (undoBtn) {
+    const canU = mgr.canUndo();
+    undoBtn.disabled = !canU;
+    const topU = mgr.undoStack[mgr.undoStack.length - 1];
+    undoBtn.title = canU && topU ? `Undo: ${topU.label} (Ctrl+Z)` : "Nothing to undo (Ctrl+Z)";
+  }
+  if (redoBtn) {
+    const canR = mgr.canRedo();
+    redoBtn.disabled = !canR;
+    const topR = mgr.redoStack[mgr.redoStack.length - 1];
+    redoBtn.title = canR && topR ? `Redo: ${topR.label} (Ctrl+Y)` : "Nothing to redo (Ctrl+Y)";
+  }
+}
+window.updateUndoRedoButtonsUI = updateUndoRedoButtonsUI;
+
+function initGlobalUndoRedo() {
+  const undoBtn = document.getElementById("btn-global-undo");
+  const redoBtn = document.getElementById("btn-global-redo");
+
+  if (undoBtn) {
+    undoBtn.addEventListener("click", () => window.undoRedoManager.performUndo());
+  }
+  if (redoBtn) {
+    redoBtn.addEventListener("click", () => window.undoRedoManager.performRedo());
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const active = document.activeElement;
+    const tag = active ? active.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (active && active.isContentEditable)) {
+      return;
+    }
+    const keyLow = (e.key || "").toLowerCase();
+    if (keyLow === "z" && !e.shiftKey) {
+      if (window.undoRedoManager.canUndo()) {
+        e.preventDefault();
+        window.undoRedoManager.performUndo();
+      }
+    } else if (keyLow === "y" || (keyLow === "z" && e.shiftKey)) {
+      if (window.undoRedoManager.canRedo()) {
+        e.preventDefault();
+        window.undoRedoManager.performRedo();
+      }
+    }
+  });
+
+  updateUndoRedoButtonsUI();
+}
+window.initGlobalUndoRedo = initGlobalUndoRedo;
+
+function pushTrashDeleteHistory(label, initialTrashItem, reDeleteFn) {
+  let currentTrashId = initialTrashItem && initialTrashItem.id ? initialTrashItem.id : null;
+  if (!currentTrashId) return;
+  window.undoRedoManager?.record({
+    label,
+    undo: async () => {
+      if (currentTrashId) {
+        await window.db.restoreFromTrash(currentTrashId);
+      }
+    },
+    redo: async () => {
+      const nextTrashed = await reDeleteFn();
+      if (nextTrashed && nextTrashed.id) {
+        currentTrashId = nextTrashed.id;
+      }
+    }
+  });
+}
+
+function pushAddRecordHistory(label, entityType, savedRecord, options = {}) {
+  if (!savedRecord) return;
+  const snapshot = JSON.parse(JSON.stringify(savedRecord));
+  window.undoRedoManager?.record({
+    label,
+    undo: async () => {
+      await window.db.undoAddedRecord(entityType, snapshot, options);
+    },
+    redo: async () => {
+      await window.db.redoAddedRecord(entityType, snapshot);
+    }
+  });
+}
 
 function exportPendingStylesToCSV() {
   const { list, isFilterActive } = getFilteredPendingStyles();
@@ -3559,6 +3986,14 @@ function initFinalStyleView() {
     }
 
     const res = window.db.addFinalStyle(code, cat, remarks);
+    if (res && res.isNew) {
+      pushAddRecordHistory(`Add Daily Style (${code})`, "final_style", {
+        style_code: code,
+        category: cat,
+        time_remarks: remarks,
+        report_date: window.db.getReportDate() || new Date().toISOString().split("T")[0]
+      });
+    }
     renderFinalStyleSheet();
     updateDailySheetArrivalsBanner();
 
@@ -3822,12 +4257,30 @@ function updateFinalStyleRemark(sNo, val) {
     showToast("Permission Denied: You do not have permission to edit remarks.", "error");
     return;
   }
+  const prevItem = window.db.getFinalStyles().find(f => f.s_no === sNo);
+  const prevRemark = prevItem ? (prevItem.time_remarks || "") : "";
   const formatted = toProperCase(val);
   const inputEl = document.querySelector(`.final-style-remark[data-sno="${sNo}"]`);
   if (inputEl && inputEl.value !== formatted) {
     inputEl.value = formatted;
   }
   window.db.updateFinalStyleRemarks(sNo, formatted);
+  if (prevItem && prevRemark !== formatted) {
+    const targetCode = (prevItem.style_code || "").trim().toUpperCase();
+    const targetCat = (prevItem.category || "Shirt").trim().toUpperCase();
+    const findSNo = () => {
+      const hit = (window.db.getFinalStyles() || []).find(f =>
+        (f.style_code || "").trim().toUpperCase() === targetCode &&
+        (f.category || "Shirt").trim().toUpperCase() === targetCat
+      );
+      return hit ? hit.s_no : sNo;
+    };
+    window.undoRedoManager?.record({
+      label: `Daily Remark (${targetCode})`,
+      undo: () => { window.db.updateFinalStyleRemarks(findSNo(), prevRemark); },
+      redo: () => { window.db.updateFinalStyleRemarks(findSNo(), formatted); }
+    });
+  }
 }
 window.updateFinalStyleRemark = updateFinalStyleRemark;
 
@@ -3892,6 +4345,24 @@ function removeFinalStyleRow(sNo) {
   const desc = item ? `Style ${item.style_code} [${item.category}]` : `Row #${sNo}`;
   if (confirm(`Move ${desc} from Daily Sheet to Trash?\nYou can restore it anytime from the Trash tab.`)) {
     window.db.removeFinalStyle(sNo);
+    const trashItem = item ? (window.db.getTrashItems() || []).find(t =>
+      t.entity_type === "final_style" &&
+      (t.data?.style_code || "").trim().toUpperCase() === (item.style_code || "").trim().toUpperCase() &&
+      (t.data?.category || "Shirt").trim().toUpperCase() === (item.category || "Shirt").trim().toUpperCase()
+    ) : null;
+    if (trashItem) {
+      pushTrashDeleteHistory(`Delete Daily Style (${item.style_code})`, trashItem, () => {
+        const cur = (window.db.getFinalStyles() || []).find(f =>
+          (f.style_code || "").trim().toUpperCase() === (item.style_code || "").trim().toUpperCase() &&
+          (f.category || "Shirt").trim().toUpperCase() === (item.category || "Shirt").trim().toUpperCase()
+        );
+        if (cur) window.db.removeFinalStyle(cur.s_no);
+        return (window.db.getTrashItems() || []).find(t =>
+          t.entity_type === "final_style" &&
+          (t.data?.style_code || "").trim().toUpperCase() === (item.style_code || "").trim().toUpperCase()
+        );
+      });
+    }
     renderAll();
     showToast("Style moved from Daily Sheet to Trash.", "info");
   }
@@ -5117,8 +5588,10 @@ function getDataSignature() {
     const dsMoved = dsList.filter(x => x.moved_to_stock).length;
     const pmList = (typeof window.db.getPendingManualEntries === "function") ? window.db.getPendingManualEntries() : [];
     const pmResolved = pmList.filter(x => x.is_resolved).length;
+    const pnList = (typeof window.db.getPendingStyleNotes === "function") ? window.db.getPendingStyleNotes() : [];
+    const pnHash = pnList.map(x => `${x.style_code}:${x.remarks}`).join("|").length;
 
-    return `${r}:${d}:${m}:${p}:${w}:${c}:${rap}:${dp}:${t}:${fs}:${dsList.length}:${dsMoved}:${pmList.length}:${pmResolved}`;
+    return `${r}:${d}:${m}:${p}:${w}:${c}:${rap}:${dp}:${t}:${fs}:${dsList.length}:${dsMoved}:${pmList.length}:${pmResolved}:${pnList.length}:${pnHash}`;
   } catch (e) {
     return Date.now().toString();
   }
@@ -5146,7 +5619,7 @@ function startLiveNeonConnection() {
   const runInitialSync = async () => {
     try {
       const schemaVer = localStorage.getItem("craftflow_schema_version");
-      if (schemaVer !== "57") {
+      if (schemaVer !== "58") {
         await window.db.migrateNeonPaymentSchema().catch(() => null);
       }
     } catch (e) { }
@@ -6404,14 +6877,32 @@ async function saveMasterEntryFromForm() {
           showFormError("🔒 Error: Contractor Name can only be changed from Master Inventory or Work Distribution!");
           return;
         }
-        await window.db.updateMasterMetadataAndContractor(parseInt(idVal, 10), {
+        const parsedMasterId = parseInt(idVal, 10);
+        const beforeMaster = window.db.getMasterInventory().find(m => Number(m.id) === parsedMasterId);
+        const beforeMasterSnap = beforeMaster ? {
+          style_code: beforeMaster.style_code,
+          category: beforeMaster.category,
+          contractor_name: beforeMaster.contractor_name,
+          cut_qty: beforeMaster.cut_qty,
+          target_date: beforeMaster.target_date,
+          remarks: beforeMaster.remarks
+        } : null;
+        const afterMasterPayload = {
           style_code: styleCode,
           category: category,
           contractor_name: effectiveContractor,
           cut_qty: cutQty,
           target_date: targetDate,
           remarks: remarks
-        });
+        };
+        await window.db.updateMasterMetadataAndContractor(parsedMasterId, afterMasterPayload);
+        if (beforeMasterSnap) {
+          window.undoRedoManager?.record({
+            label: `Edit Style (${styleCode})`,
+            undo: async () => { await window.db.updateMasterMetadataAndContractor(parsedMasterId, beforeMasterSnap); },
+            redo: async () => { await window.db.updateMasterMetadataAndContractor(parsedMasterId, afterMasterPayload); }
+          });
+        }
         renderAll();
         closeModal("modal-master-entry");
         showToast(`✓ Style ${styleCode} [${category}] updated! Contractor (${effectiveContractor}) synced across all operational tables (excluding Payment Sheet & Wages).`, "success");
@@ -6465,6 +6956,7 @@ async function saveMasterEntryFromForm() {
         }
       }
 
+      const removeEmptyMasterOnUndo = !existing;
       const res = await window.db.addReceivingLog({
         style_code: styleCode,
         category: category,
@@ -6477,6 +6969,9 @@ async function saveMasterEntryFromForm() {
         target_date: targetDate,
         remarks: remarks
       });
+      if (res && res.record) {
+        pushAddRecordHistory(`Add Receiving (${styleCode})`, "receiving", res.record, { removeEmptyMaster: removeEmptyMasterOnUndo });
+      }
 
       if (idVal && window._masterEntrySourceTab === "master" && effectiveContractor) {
         await window.db.propagateContractorAcrossOperationalTables(styleCode, effectiveContractor, category);
@@ -6495,14 +6990,32 @@ async function saveMasterEntryFromForm() {
           showFormError("🔒 Error: Contractor Name can only be changed from Master Inventory or Work Distribution!");
           return;
         }
-        await window.db.updateMasterMetadataAndContractor(parseInt(idVal, 10), {
+        const parsedMasterId = parseInt(idVal, 10);
+        const beforeMaster = window.db.getMasterInventory().find(m => Number(m.id) === parsedMasterId);
+        const beforeMasterSnap = beforeMaster ? {
+          style_code: beforeMaster.style_code,
+          category: beforeMaster.category,
+          contractor_name: beforeMaster.contractor_name,
+          cut_qty: beforeMaster.cut_qty,
+          target_date: beforeMaster.target_date,
+          remarks: beforeMaster.remarks
+        } : null;
+        const afterMasterPayload = {
           style_code: styleCode,
           category: category,
           contractor_name: effectiveContractor,
           cut_qty: cutQty,
           target_date: targetDate,
           remarks: remarks
-        });
+        };
+        await window.db.updateMasterMetadataAndContractor(parsedMasterId, afterMasterPayload);
+        if (beforeMasterSnap) {
+          window.undoRedoManager?.record({
+            label: `Edit Style (${styleCode})`,
+            undo: async () => { await window.db.updateMasterMetadataAndContractor(parsedMasterId, beforeMasterSnap); },
+            redo: async () => { await window.db.updateMasterMetadataAndContractor(parsedMasterId, afterMasterPayload); }
+          });
+        }
         renderAll();
         closeModal("modal-master-entry");
         showToast(`✓ Style ${styleCode} [${category}] updated! Contractor (${effectiveContractor}) synced across all operational tables (excluding Payment Sheet & Wages).`, "success");
@@ -6554,6 +7067,7 @@ async function saveMasterEntryFromForm() {
         }
       }
 
+      const removeEmptyMasterOnUndo = !existing;
       const res = await window.db.addDispatchLog({
         style_code: styleCode,
         category: category,
@@ -6565,6 +7079,9 @@ async function saveMasterEntryFromForm() {
         target_date: targetDate,
         remarks: remarks
       });
+      if (res && res.record) {
+        pushAddRecordHistory(`Add Dispatch (${styleCode})`, "dispatch", res.record, { removeEmptyMaster: removeEmptyMasterOnUndo });
+      }
 
       if (idVal && window._masterEntrySourceTab === "master" && effectiveContractor) {
         await window.db.propagateContractorAcrossOperationalTables(styleCode, effectiveContractor, category);
@@ -6713,6 +7230,7 @@ async function deleteMasterEntry(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteMasterInventory(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Style (${item.style_code})`, trashed, () => window.db.deleteMasterInventory(id));
       showToast(`Style ${item.style_code} [${item.category}] moved to Trash.`, "info", {
         text: "Undo",
         onClick: async () => {
@@ -6926,7 +7444,17 @@ async function saveEditLogFromForm() {
         }
       }
 
-      await window.db.updateReceivingLog(id, {
+      const beforeRec = window.db.getReceivingLogs().find(r => Number(r.id) === Number(id));
+      const beforeRecSnap = beforeRec ? {
+        challan_rec: beforeRec.challan_rec,
+        date_receive: beforeRec.date_receive,
+        style_code: beforeRec.style_code,
+        category: beforeRec.category,
+        cut_qty: beforeRec.cut_qty,
+        received_qty: beforeRec.received_qty,
+        remarks: beforeRec.remarks
+      } : null;
+      const afterRecPayload = {
         challan_rec: challan,
         date_receive: dateStr,
         style_code: styleCode,
@@ -6934,7 +7462,15 @@ async function saveEditLogFromForm() {
         cut_qty: cutQty,
         received_qty: qty,
         remarks: remarks
-      });
+      };
+      await window.db.updateReceivingLog(id, afterRecPayload);
+      if (beforeRecSnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Receiving (${styleCode})`,
+          undo: async () => { await window.db.updateReceivingLog(id, beforeRecSnap); },
+          redo: async () => { await window.db.updateReceivingLog(id, afterRecPayload); }
+        });
+      }
 
       showToast(`✓ Inward Challan #${challan} updated successfully!`);
 
@@ -6981,14 +7517,31 @@ async function saveEditLogFromForm() {
         }
       }
 
-      await window.db.updateDispatchLog(id, {
+      const beforeDis = window.db.getDispatchLogs().find(d => Number(d.id) === Number(id));
+      const beforeDisSnap = beforeDis ? {
+        challan_dis: beforeDis.challan_dis,
+        date_dispatch: beforeDis.date_dispatch,
+        style_code: beforeDis.style_code,
+        category: beforeDis.category,
+        dispatch_qty: beforeDis.dispatch_qty,
+        remarks: beforeDis.remarks
+      } : null;
+      const afterDisPayload = {
         challan_dis: challan,
         date_dispatch: dateStr,
         style_code: styleCode,
         category: category,
         dispatch_qty: qty,
         remarks: remarks
-      });
+      };
+      await window.db.updateDispatchLog(id, afterDisPayload);
+      if (beforeDisSnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Dispatch (${styleCode})`,
+          undo: async () => { await window.db.updateDispatchLog(id, beforeDisSnap); },
+          redo: async () => { await window.db.updateDispatchLog(id, afterDisPayload); }
+        });
+      }
 
       showToast(`✓ Outward Challan #${challan} updated successfully!`);
     }
@@ -10933,7 +11486,18 @@ async function savePaymentEntryFromForm() {
     };
 
     if (id) {
-      await window.db.updatePaymentSheet(parseInt(id, 10), entryData);
+      const payId = parseInt(id, 10);
+      const beforePay = window.db.getPaymentSheetById(payId);
+      const beforePaySnap = beforePay ? JSON.parse(JSON.stringify(beforePay)) : null;
+      const updatedPay = await window.db.updatePaymentSheet(payId, entryData);
+      const afterPaySnap = updatedPay ? JSON.parse(JSON.stringify(updatedPay)) : JSON.parse(JSON.stringify(entryData));
+      if (beforePaySnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Payment (${styleCode})`,
+          undo: async () => { await window.db.updatePaymentSheet(payId, beforePaySnap); },
+          redo: async () => { await window.db.updatePaymentSheet(payId, afterPaySnap); }
+        });
+      }
       showToast(`✓ Rate approval entry for "${styleCode}" updated successfully!`);
       closeModal("modal-payment-entry");
     } else {
@@ -10953,6 +11517,7 @@ async function savePaymentEntryFromForm() {
       }
 
       const savedRecord = await window.db.addPaymentSheet(entryData);
+      pushAddRecordHistory(`Add Payment (${styleCode})`, "payment", savedRecord);
       showToast(`✓ New Rate approval entry for "${styleCode}" (S.NO ${savedRecord?.sr_no || srNo}) saved!`);
 
       // ── Form reset after new entry (stay open) ──
@@ -11061,6 +11626,7 @@ async function deletePaymentEntryAction(id) {
       renderPaymentSheet();
       renderKPIs();
       renderNavigation();
+      pushTrashDeleteHistory(`Delete Payment (${item.style_code})`, trashed, () => window.db.deletePaymentSheet(id));
       showToast(`✓ Entry for Style "${item.style_code}" moved to Trash.`, "info", {
         text: "Undo",
         onClick: async () => {
@@ -11137,7 +11703,8 @@ window.handlePaymentInlineDeduction = async function (id, value) {
   const rate = Number(item.rate_per_pc) || Number(item.rate_total) || 0;
   const newRateTotal = rate > 0 ? Math.round(newProdPcs * rate) : 0;
 
-  await window.db.updatePaymentSheet(id, {
+  const beforeDedPay = JSON.parse(JSON.stringify(item));
+  const afterDedFields = {
     deduction_pcs: deductionVal,
     deducted_pcs: deductionVal,
     base_prod_pcs: baseProd,
@@ -11146,6 +11713,12 @@ window.handlePaymentInlineDeduction = async function (id, value) {
     rate_total: newRateTotal,
     remarks_1: newRemarks,
     remarks: newRemarks
+  };
+  await window.db.updatePaymentSheet(id, afterDedFields);
+  window.undoRedoManager?.record({
+    label: `Deduction (${item.style_code})`,
+    undo: async () => { await window.db.updatePaymentSheet(id, beforeDedPay); },
+    redo: async () => { await window.db.updatePaymentSheet(id, afterDedFields); }
   });
 
   if (typeof showToast === "function") {
@@ -12191,10 +12764,21 @@ async function saveDistributionEntryAction(e) {
     };
 
     if (idVal) {
-      await window.db.updateWorkDistributionEntry(Number(idVal), payload);
+      const beforeDist = window.db.getWorkDistribution().find(w => Number(w.id) === Number(idVal));
+      const beforeDistSnap = beforeDist ? JSON.parse(JSON.stringify(beforeDist)) : null;
+      const updatedDist = await window.db.updateWorkDistributionEntry(Number(idVal), payload);
+      const afterDistSnap = updatedDist ? JSON.parse(JSON.stringify(updatedDist)) : JSON.parse(JSON.stringify(payload));
+      if (beforeDistSnap) {
+        window.undoRedoManager?.record({
+          label: `Edit Distribution (${styleCode})`,
+          undo: async () => { await window.db.updateWorkDistributionEntry(Number(idVal), beforeDistSnap); },
+          redo: async () => { await window.db.updateWorkDistributionEntry(Number(idVal), afterDistSnap); }
+        });
+      }
       showToast(`✓ Updated Distribution (${styleCode} • ${contractor})`, "success");
     } else {
-      await window.db.addWorkDistributionEntry(payload);
+      const savedDist = await window.db.addWorkDistributionEntry(payload);
+      pushAddRecordHistory(`Add Distribution (${styleCode})`, "distribution", savedDist);
       showToast(`✓ Saved Distribution (${styleCode} • ${contractor})`, "success");
     }
 
@@ -12225,6 +12809,7 @@ async function deleteDistributionEntryAction(id) {
       window.lastUserActionTime = Date.now();
       const trashed = await window.db.deleteWorkDistributionEntry(id);
       renderAll();
+      pushTrashDeleteHistory(`Delete Distribution (${item ? item.style_code : "#" + id})`, trashed, () => window.db.deleteWorkDistributionEntry(id));
       showToast("Distribution entry moved to Trash.", "info", {
         text: "Undo",
         onClick: async () => {
@@ -12872,6 +13457,64 @@ const PRINT_STUDIO_DEFAULTS = {
         ]
       }
     ]
+  },
+  pending_styles: {
+    title: "Pending Styles & Zero-Challan Sheet",
+    subtitle: "Distributed Styles Awaiting Receiving & Received Styles with 0 Stock Challan",
+    defaultOrientation: "landscape",
+    defaultFontSize: "compact",
+    columns: [
+      { id: "sr_no", label: "SR", defaultWidth: 4, currentWidth: 4, enabled: true, align: "center" },
+      { id: "stage", label: "PENDING STAGE", defaultWidth: 13, currentWidth: 13, enabled: true, align: "left" },
+      { id: "style_code", label: "STYLE CODE", defaultWidth: 11, currentWidth: 11, enabled: true, align: "left" },
+      { id: "category", label: "CATEGORY", defaultWidth: 7, currentWidth: 7, enabled: true, align: "center" },
+      { id: "contractor_name", label: "CONTRACTOR", defaultWidth: 12, currentWidth: 12, enabled: true, align: "left" },
+      { id: "ref_date", label: "DATE / FLOOR", defaultWidth: 12, currentWidth: 12, enabled: true, align: "center" },
+      { id: "expected_qty", label: "DIST / CUT QTY", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "received_qty", label: "RECEIVED QTY", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "dispatch_qty", label: "STOCK CHALLAN", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "remarks", label: "REMARKS", defaultWidth: 17, currentWidth: 17, enabled: true, align: "left" }
+    ],
+    presets: [
+      {
+        id: "default",
+        name: "Standard Full Landscape",
+        orientation: "landscape",
+        fontSize: "compact",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 4 },
+          { id: "stage", enabled: true, width: 13 },
+          { id: "style_code", enabled: true, width: 11 },
+          { id: "category", enabled: true, width: 7 },
+          { id: "contractor_name", enabled: true, width: 12 },
+          { id: "ref_date", enabled: true, width: 12 },
+          { id: "expected_qty", enabled: true, width: 8 },
+          { id: "received_qty", enabled: true, width: 8 },
+          { id: "dispatch_qty", enabled: true, width: 8 },
+          { id: "remarks", enabled: true, width: 17 }
+        ]
+      },
+      {
+        id: "portrait_followup",
+        name: "Portrait Follow-up Sheet",
+        orientation: "portrait",
+        fontSize: "normal",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 5 },
+          { id: "stage", enabled: true, width: 15 },
+          { id: "style_code", enabled: true, width: 14 },
+          { id: "category", enabled: false, width: 7 },
+          { id: "contractor_name", enabled: true, width: 15 },
+          { id: "ref_date", enabled: true, width: 13 },
+          { id: "expected_qty", enabled: true, width: 9 },
+          { id: "received_qty", enabled: true, width: 9 },
+          { id: "dispatch_qty", enabled: false, width: 8 },
+          { id: "remarks", enabled: true, width: 20 }
+        ]
+      }
+    ]
   }
 };
 
@@ -13402,7 +14045,8 @@ function getPrintStudioSheetData(sheetType) {
   const numericCols = new Set([
     "cut_qty", "received_qty", "balance_from_stock", "balance_stock",
     "dispatch_from_hemb", "dispatch_hemb", "balance_from_hemb", "balance_hemb",
-    "total_balance", "pcs_qty", "rate", "total", "prod_pcs_qty", "carigar_rate", "commission", "rate_total"
+    "total_balance", "pcs_qty", "rate", "total", "prod_pcs_qty", "carigar_rate", "commission", "rate_total",
+    "expected_qty", "dispatch_qty"
   ]);
   const totals = {};
   let rows = [];
@@ -13470,6 +14114,29 @@ function getPrintStudioSheetData(sheetType) {
       balance_hemb: Number(p.balance_from_hemb || 0),
       total_balance: Number(p.total_balance || 0),
       period: p.period || "-"
+    }));
+  } else if (sheetType === "pending_styles") {
+    const list = (typeof getFilteredPendingStyles === "function")
+      ? getFilteredPendingStyles().list
+      : (window.db?.getPendingStylesPipeline ? window.db.getPendingStylesPipeline().filter(r => !r.is_resolved && r.stage !== "resolved") : []);
+    const stageLabels = {
+      not_received: "Not Received Yet",
+      no_challan: "0 Stock Challan",
+      dispatched_ready: "Challan Sent",
+      resolved: "Resolved",
+      manual_hold: "Manual Pending"
+    };
+    rows = list.map((item, i) => ({
+      sr_no: i + 1,
+      stage: stageLabels[item.stage] || "Pending",
+      style_code: item.style_code || "",
+      category: item.category || "Shirt",
+      contractor_name: item.contractor_name || "Unassigned",
+      ref_date: item.floor ? `${item.ref_date || "-"} (Fl: ${item.floor})` : (item.ref_date || "-"),
+      expected_qty: Number(item.expected_qty) || 0,
+      received_qty: Number(item.received_qty) || 0,
+      dispatch_qty: Number(item.dispatch_qty) || 0,
+      remarks: item.remarks || "-"
     }));
   } else {
     const list = window.db?.getFinalStyles ? window.db.getFinalStyles() : [];
