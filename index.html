@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=88">
+  <link rel="stylesheet" href="style.css?v=91">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -167,16 +167,16 @@
       <!-- Header Actions -->
       <div class="header-actions">
         <!-- Global Undo / Redo Controls -->
-        <div class="undo-redo-group" role="group" aria-label="Undo and Redo actions">
-          <button class="btn btn-icon btn-undo-redo" id="btn-global-undo" type="button" title="Undo last change (Ctrl+Z)" disabled>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <div class="undo-redo-group" id="undo-redo-group" role="group" aria-label="Undo and Redo actions">
+          <button class="btn btn-undo-redo" id="btn-global-undo" type="button" title="Undo last change (Ctrl+Z)" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; display: block;">
               <path d="M9 14 4 9l5-5"></path>
               <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"></path>
             </svg>
             <span class="undo-redo-label">Undo</span>
           </button>
-          <button class="btn btn-icon btn-undo-redo" id="btn-global-redo" type="button" title="Redo change (Ctrl+Y)" disabled>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <button class="btn btn-undo-redo" id="btn-global-redo" type="button" title="Redo change (Ctrl+Y)" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; display: block;">
               <path d="m15 14 5-5-5-5"></path>
               <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"></path>
             </svg>
@@ -6421,13 +6421,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=88"></script>
-  <script src="db.js?v=88"></script>
-  <script src="app.js?v=88"></script>
+  <script src="data.js?v=91"></script>
+  <script src="db.js?v=91"></script>
+  <script src="app.js?v=91"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=88').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=91').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

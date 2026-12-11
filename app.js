@@ -646,6 +646,12 @@ function switchTab(tabId) {
   if (tabId === "neon-sync") {
     try { updateNeonStorageMeter(); } catch (e) { }
   }
+
+  try {
+    if (typeof updateUndoRedoVisibility === "function") {
+      updateUndoRedoVisibility(null, tabId);
+    }
+  } catch (e) { }
 }
 
 // -------------------------------------------------------------
@@ -2997,6 +3003,8 @@ function renderPendingStylesView() {
   const canCreate = window.db.canUserPerformAction("can_create");
   const canEdit = window.db.canUserPerformAction("can_edit");
   const canDelete = window.db.canUserPerformAction("can_delete");
+  const canEditRemarks = window.db.canUserAccessTab("pending_styles");
+  const canAddPendingManual = canEditRemarks;
 
   const { list, allRows, isFilterActive } = getFilteredPendingStyles();
   populatePendingContractorFilter(allRows);
@@ -3038,7 +3046,7 @@ function renderPendingStylesView() {
           <p style="font-size: 0.82rem; margin-bottom: 1rem;">
             ${isFilterActive ? "Try adjusting your search or filter selections." : "Koi bhi distributed style receiving ke bagair ya 0 stock challan ke sath pending nahi hai. Aap '+ Add Manual Style' se manual style bhi add kar sakte hain."}
           </p>
-          ${canCreate ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPendingStyleModal(null)">⏳ + Add Manual Style</button>` : ""}
+          ${canAddPendingManual ? `<button type="button" class="btn btn-primary btn-sm" onclick="openPendingStyleModal(null)">⏳ + Add Manual Style</button>` : ""}
         </td>
       </tr>
     `;
@@ -3060,7 +3068,7 @@ function renderPendingStylesView() {
     sumDispatched += disQty;
 
     const dateFloorHtml = `
-      <div style="display: flex; flex-direction: column; gap: 2px;">
+      <div class="ps-date-floor-cell">
         <span style="font-size: 0.78rem; color: var(--text-muted); white-space: nowrap;">${escapeHtml(item.ref_date || "-")}</span>
         ${item.floor ? `<span class="badge-tag inline" style="font-size: 0.66rem; padding: 1px 5px; width: fit-content;">Fl: ${escapeHtml(item.floor)}</span>` : ""}
         ${item.challan_rec ? `<span style="font-size: 0.68rem; font-family: var(--font-mono); color: #38bdf8;">CH: ${escapeHtml(item.challan_rec)}</span>` : ""}
@@ -3108,7 +3116,7 @@ function renderPendingStylesView() {
         <td class="cell-rec-qty" style="text-align: right; font-family: var(--font-mono); font-weight: 800; color: ${recQty > 0 ? '#38bdf8' : 'var(--text-muted)'};">${recQty.toLocaleString()}</td>
         <td style="text-align: right; font-family: var(--font-mono);">${disCellHtml}</td>
         <td style="max-width: 240px;">
-          ${canEdit
+          ${canEditRemarks
             ? `<input type="text"
                       class="inline-remark-input ps-remark-input"
                       value="${escapeHtml(item.remarks || "")}"
@@ -3118,6 +3126,7 @@ function renderPendingStylesView() {
                       data-cat="${escapeHtml(item.category)}"
                       data-is-auto="${item.is_auto ? "1" : "0"}"
                       data-manual-id="${item.manual_id || ""}"
+                      data-saved-val="${escapeHtml(item.remarks || "")}"
                       autocomplete="off"
                       title="Click to type remarks — auto-saves automatically"
                       onfocus="handlePendingRemarkFocus(this)"
@@ -3244,8 +3253,10 @@ function updatePendingModalLiveHint() {
 }
 
 function openPendingStyleModal(id = null) {
-  const permAction = id ? "can_edit" : "can_create";
-  if (!window.db.canUserPerformAction(permAction)) {
+  const isAllowed = id
+    ? window.db.canUserPerformAction("can_edit")
+    : window.db.canUserAccessTab("pending_styles");
+  if (!isAllowed) {
     showToast(`Permission Denied: You do not have permission to ${id ? "edit" : "create"} pending style entries.`, "error");
     return;
   }
@@ -3320,6 +3331,13 @@ window.openPendingStyleModal = openPendingStyleModal;
 
 async function handleSavePendingStyle(keepOpenForNext = false) {
   const idVal = (document.getElementById("ps-entry-id")?.value || "").trim();
+  const isAllowed = idVal
+    ? window.db.canUserPerformAction("can_edit")
+    : window.db.canUserAccessTab("pending_styles");
+  if (!isAllowed) {
+    showToast(`Permission Denied: You do not have permission to ${idVal ? "edit" : "create"} pending style entries.`, "error");
+    return;
+  }
   const entryDate = (document.getElementById("ps-entry-date")?.value || "").trim();
   const styleCode = (document.getElementById("ps-entry-style")?.value || "").trim().toUpperCase();
   const category = (document.getElementById("ps-entry-item")?.value || "Shirt").trim();
@@ -3568,6 +3586,7 @@ function enqueuePendingRemarkSave(meta, targetVal, { isFinalCommit = false, flas
       if (cleanTarget !== String(meta.lastSavedVal ?? "").trim()) {
         await writePendingRemarkToDb(meta, cleanTarget);
         meta.lastSavedVal = cleanTarget;
+        if (meta.el && meta.el.dataset) meta.el.dataset.savedVal = cleanTarget;
         if (flash) flashPendingRemarkSaved(meta.el);
       }
       if (isFinalCommit && String(meta.lastSavedVal ?? "").trim() !== String(meta.initialVal ?? "").trim()) {
@@ -3613,6 +3632,9 @@ function handlePendingRemarkFocus(el) {
   if (!el) return;
   const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
   if (!pendingRemarkDrafts.has(rowKey)) {
+    const baseline = el.dataset.savedVal !== undefined
+      ? el.dataset.savedVal
+      : (el.defaultValue !== undefined ? el.defaultValue : (el.value || ""));
     pendingRemarkDrafts.set(rowKey, {
       el,
       rowKey,
@@ -3620,8 +3642,8 @@ function handlePendingRemarkFocus(el) {
       category: el.dataset.cat || "Shirt",
       isAuto: el.dataset.isAuto === "1",
       manualId: el.dataset.manualId || "",
-      initialVal: String(el.value || "").trim(),
-      lastSavedVal: String(el.value || "").trim(),
+      initialVal: String(baseline).trim(),
+      lastSavedVal: String(baseline).trim(),
       timer: null
     });
   }
@@ -3630,7 +3652,7 @@ window.handlePendingRemarkFocus = handlePendingRemarkFocus;
 
 function handlePendingRemarkInput(el) {
   if (!el) return;
-  if (!window.db.canUserPerformAction("can_edit")) return;
+  if (!window.db.canUserAccessTab("pending_styles")) return;
   window.lastUserActionTime = Date.now();
   handlePendingRemarkFocus(el);
   const rowKey = el.dataset.rowKey || `${el.dataset.style || ""}:::${el.dataset.cat || ""}`;
@@ -3791,10 +3813,31 @@ class UndoRedoManager {
 
 window.undoRedoManager = new UndoRedoManager(50);
 
+function canCurrentUserUseUndoRedo(user = null, activeTabId = null) {
+  if (!window.db) return false;
+  const u = user || window.db.getCurrentUser();
+  const tab = activeTabId || (typeof getActiveTabId === "function" ? getActiveTabId() : "");
+  const canAnyEdit =
+    window.db.canUserPerformAction("can_create", u) ||
+    window.db.canUserPerformAction("can_edit", u) ||
+    window.db.canUserPerformAction("can_delete", u);
+  const canPendingTab =
+    tab === "pending-styles" && window.db.canUserAccessTab("pending_styles", u);
+  return Boolean(canAnyEdit || canPendingTab);
+}
+
+function updateUndoRedoVisibility(user = null, activeTabId = null) {
+  const group = document.getElementById("undo-redo-group") || document.querySelector(".undo-redo-group");
+  if (!group) return;
+  group.style.display = canCurrentUserUseUndoRedo(user, activeTabId) ? "inline-flex" : "none";
+}
+window.updateUndoRedoVisibility = updateUndoRedoVisibility;
+
 function updateUndoRedoButtonsUI() {
   const undoBtn = document.getElementById("btn-global-undo");
   const redoBtn = document.getElementById("btn-global-redo");
   const mgr = window.undoRedoManager;
+  updateUndoRedoVisibility();
   if (!mgr) return;
 
   if (undoBtn) {
@@ -3825,6 +3868,7 @@ function initGlobalUndoRedo() {
 
   document.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (!canCurrentUserUseUndoRedo()) return;
     const active = document.activeElement;
     const tag = active ? active.tagName.toUpperCase() : "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (active && active.isContentEditable)) {
@@ -8378,7 +8422,6 @@ function applyUserPermissions(user, skipAutoSwitch = false) {
     "btn-open-rec-modal",
     "btn-open-dis-modal",
     "btn-open-ds-modal",
-    "btn-open-ps-modal",
     "btn-open-new-contractor",
     "btn-add-final-style",
     "btn-auto-populate-active",
@@ -8389,6 +8432,15 @@ function applyUserPermissions(user, skipAutoSwitch = false) {
     const el = document.getElementById(id);
     if (el) el.style.display = canCreate ? "" : "none";
   });
+
+  // Pending Styles tab: any user with tab access can add manual styles
+  const psAddBtn = document.getElementById("btn-open-ps-modal");
+  if (psAddBtn) {
+    psAddBtn.style.display = window.db.canUserAccessTab("pending_styles", user) ? "" : "none";
+  }
+
+  // Global Undo/Redo visibility follows the same tab/action permission rules
+  updateUndoRedoVisibility(user);
 
   // Toggle Wipe Data Button
   const clearBtn = document.getElementById("btn-clear-all");
@@ -12263,7 +12315,22 @@ function populateDistributionPeriods() {
     ? window.db.getDistributionPeriods()
     : [];
 
+  const activePeriod = getActiveDistributionPeriod();
   const periodMap = new Map(); // lowercase key -> { name, status, start_date }
+
+  distList.forEach(w => {
+    const raw = w.period || w.dist_date || "";
+    const clean = normalizePeriodDate(raw);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!periodMap.has(key)) {
+      periodMap.set(key, {
+        name: clean,
+        status: "Active",
+        start_date: w.dist_date || clean
+      });
+    }
+  });
 
   periods.forEach(p => {
     const raw = p.period_name || p.name || "";
@@ -13712,6 +13779,17 @@ function initPrintStudio() {
 
   // Print execution button
   document.getElementById("btn-execute-studio-print")?.addEventListener("click", executeStudioPrint);
+
+  // Automatic isolation when pressing Ctrl+P while Print Studio modal is open
+  window.addEventListener("beforeprint", () => {
+    const studioModal = document.getElementById("modal-print-studio");
+    if (studioModal && studioModal.classList.contains("open") && !document.body.classList.contains("is-printing-from-studio")) {
+      prepareStudioPrintDocument();
+    }
+  });
+  window.addEventListener("afterprint", () => {
+    cleanupStudioPrintDocument();
+  });
 }
 
 function updateHeaderBoldButtonUI() {
@@ -14132,7 +14210,7 @@ function getPrintStudioSheetData(sheetType) {
       style_code: item.style_code || "",
       category: item.category || "Shirt",
       contractor_name: item.contractor_name || "Unassigned",
-      ref_date: item.floor ? `${item.ref_date || "-"} (Fl: ${item.floor})` : (item.ref_date || "-"),
+      ref_date: item.floor ? `${item.ref_date || "-"}\nFl:\u00A0${item.floor}` : (item.ref_date || "-"),
       expected_qty: Number(item.expected_qty) || 0,
       received_qty: Number(item.received_qty) || 0,
       dispatch_qty: Number(item.dispatch_qty) || 0,
@@ -14181,9 +14259,9 @@ function renderLiveA4Preview() {
 
   const headerHtml = `
     <div class="print-strip-header">
-      <div style="font-size: 8.5pt; font-weight: 700;">Time: ${escapeHtml(nowStr)}</div>
-      <div style="font-size: 11.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em;">Hand Embroidery — ${escapeHtml(sheetCfg.title)}</div>
-      <div style="font-size: 8.5pt; font-weight: 700;">Date: ${escapeHtml(dateStr)}</div>
+      <div style="font-size: 7.5pt; font-weight: 700;">Time: ${escapeHtml(nowStr)}</div>
+      <div style="font-size: 9.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em;">Hand Embroidery — ${escapeHtml(sheetCfg.title)}</div>
+      <div style="font-size: 7.5pt; font-weight: 700;">Date: ${escapeHtml(dateStr)}</div>
     </div>
   `;
 
@@ -14207,7 +14285,7 @@ function renderLiveA4Preview() {
     const rawVal = row[col.id];
     const cellContent = (col.id === "sr_no")
       ? (rawVal || (rIdx + 1))
-      : (isNum ? Number(rawVal || 0).toLocaleString() : escapeHtml(rawVal != null && rawVal !== "" ? String(rawVal) : "-"));
+      : (isNum ? Number(rawVal || 0).toLocaleString() : escapeHtml(rawVal != null && rawVal !== "" ? String(rawVal) : "-").replace(/\r?\n/g, "<br>"));
 
     if (col.id === "remarks") {
       const rawText = String(rawVal || "").trim();
@@ -14277,51 +14355,89 @@ function renderLiveA4Preview() {
 
 function adjustRemarksRowHeights(container) {
   if (!container) return;
-  const rows = container.querySelectorAll(".print-render-table tbody tr");
+  const rows = Array.from(container.querySelectorAll(".print-render-table tbody tr"));
+  if (rows.length === 0) return;
+
+  // Enforce same height on single-line and double-line rows across the table
+  const twoLineMinPx = Math.ceil(printStudioBodyFontSize * 1.333 * 1.18 * 2 + (printStudioRowPadding * 2) + 2);
+  let measuredMax = 0;
+
+  rows.forEach(tr => {
+    const h = tr.getBoundingClientRect ? tr.getBoundingClientRect().height : (tr.offsetHeight || 0);
+    if (h > measuredMax && h <= twoLineMinPx + 14) {
+      measuredMax = h;
+    }
+  });
+
+  const targetRowHeight = Math.max(twoLineMinPx, Math.ceil(measuredMax));
+
   rows.forEach(tr => {
     const remarksTd = tr.querySelector(".print-remarks-td");
-    if (!remarksTd) return;
+    if (remarksTd) {
+      const remarksDiv = remarksTd.querySelector(".print-remarks-container");
+      const remarksHeight = remarksTd.clientHeight || remarksTd.offsetHeight || 0;
 
-    const remarksDiv = remarksTd.querySelector(".print-remarks-container");
-    const refTd = tr.querySelector("td:not(.print-remarks-td)");
-    if (!refTd) return;
+      if (!remarksDiv && remarksTd.textContent.trim() && remarksHeight > (targetRowHeight + 2)) {
+        const text = remarksTd.innerHTML;
+        const compactFontSize = Math.max(4.5, +(printStudioBodyFontSize * 0.62).toFixed(1));
+        remarksTd.style.setProperty("padding", "0px 3px", "important");
+        remarksTd.innerHTML = `
+          <div class="print-remarks-container" style="font-size: ${compactFontSize}pt !important; line-height: 0.92 !important; letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-height: 100%; word-break: break-word;">
+            ${text}
+          </div>
+        `;
+      }
 
-    const targetHeight = refTd.clientHeight || refTd.offsetHeight;
-
-    // If remarks cell does not have container yet, but its height is taller than reference cell, convert it
-    if (!remarksDiv && remarksTd.textContent.trim() && remarksTd.clientHeight > (targetHeight + 2)) {
-      const text = remarksTd.innerHTML;
-      const compactFontSize = Math.max(4.5, +(printStudioBodyFontSize * 0.62).toFixed(1));
-      remarksTd.style.setProperty("padding", "0px 3px", "important");
-      remarksTd.innerHTML = `
-        <div class="print-remarks-container" style="font-size: ${compactFontSize}pt !important; line-height: 0.92 !important; letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-height: 100%; word-break: break-word;">
-          ${text}
-        </div>
-      `;
-    }
-
-    // If it has remarksDiv, ensure it does not expand the row height
-    const activeDiv = remarksTd.querySelector(".print-remarks-container");
-    if (activeDiv) {
-      let currentPt = parseFloat(activeDiv.style.fontSize) || +(printStudioBodyFontSize * 0.62).toFixed(1);
-      let count = 0;
-      while (count < 5 && tr.clientHeight > (targetHeight + 2) && currentPt > 4.2) {
-        currentPt = +(currentPt - 0.4).toFixed(1);
-        activeDiv.style.setProperty("font-size", `${currentPt}pt`, "important");
-        count++;
+      const activeDiv = remarksTd.querySelector(".print-remarks-container");
+      if (activeDiv) {
+        let currentPt = parseFloat(activeDiv.style.fontSize) || +(printStudioBodyFontSize * 0.62).toFixed(1);
+        let count = 0;
+        while (count < 5 && (tr.clientHeight || tr.offsetHeight) > (targetRowHeight + 2) && currentPt > 4.2) {
+          currentPt = +(currentPt - 0.4).toFixed(1);
+          activeDiv.style.setProperty("font-size", `${currentPt}pt`, "important");
+          count++;
+        }
       }
     }
+
+    tr.style.setProperty("height", `${targetRowHeight}px`, "important");
+    tr.querySelectorAll("td").forEach(td => {
+      td.style.setProperty("height", `${targetRowHeight}px`, "important");
+      td.style.setProperty("min-height", `${targetRowHeight}px`, "important");
+    });
   });
 }
 
-function executeStudioPrint() {
+function prepareStudioPrintDocument() {
   const previewContent = document.getElementById("a4-sheet-preview")?.innerHTML;
   const printRoot = document.getElementById("print-studio-paper-root");
-  if (!previewContent || !printRoot) {
+  if (!previewContent || !printRoot) return false;
+
+  let dynStyle = document.getElementById("print-studio-dynamic-page-style");
+  if (!dynStyle) {
+    dynStyle = document.createElement("style");
+    dynStyle.id = "print-studio-dynamic-page-style";
+    document.head?.appendChild(dynStyle);
+  }
+  const orient = printStudioOrientation === "portrait" ? "portrait" : "landscape";
+  dynStyle.textContent = `@media print { @page { size: A4 ${orient}; margin: 7mm 8mm; } }`;
+
+  printRoot.innerHTML = previewContent;
+  document.body.classList.add("is-printing-from-studio");
+  return true;
+}
+
+function cleanupStudioPrintDocument() {
+  document.body.classList.remove("is-printing-from-studio");
+  const printRoot = document.getElementById("print-studio-paper-root");
+  if (printRoot) printRoot.innerHTML = "";
+}
+
+function executeStudioPrint() {
+  if (!prepareStudioPrintDocument()) {
     showToast("Unable to generate print document.", "error");
     return;
   }
-  printRoot.innerHTML = previewContent;
   window.print();
 }
 let currentTrashFilterType = "all";

@@ -3105,7 +3105,7 @@ body.modal-open {
     display: none !important;
   }
 
-  #final-style-view {
+  #final-style-view.tab-view.active {
     display: block !important;
   }
 
@@ -3117,17 +3117,17 @@ body.modal-open {
     background: transparent !important;
     border: none !important;
     border-bottom: 2px solid #000 !important;
-    padding: 10px 0 !important;
-    margin-bottom: 15px !important;
+    padding: 6px 0 !important;
+    margin-bottom: 10px !important;
     color: black !important;
   }
 
   .print-only-title {
     display: block !important;
     text-align: center;
-    font-size: 18pt;
+    font-size: 12pt !important;
     font-weight: bold;
-    margin-bottom: 5px;
+    margin-bottom: 3px;
   }
 
   .master-table {
@@ -5210,9 +5210,14 @@ body.auth-locked .mobile-bottom-nav {
     display: none !important;
   }
 
-  .tab-view.active,
-  #payment-sheet-view {
+  .tab-view.active {
     display: block !important;
+  }
+
+  .table-scroll-toolbar,
+  .undo-redo-group,
+  #pending-styles-view .kpi-grid {
+    display: none !important;
   }
 
   .table-container {
@@ -6255,9 +6260,9 @@ body.auth-locked .mobile-bottom-nav {
   display: flex !important;
   justify-content: space-between !important;
   align-items: flex-end !important;
-  padding-bottom: 5px !important;
-  margin-bottom: 8px !important;
-  border-bottom: 2px solid #000000 !important;
+  padding-bottom: 3px !important;
+  margin-bottom: 5px !important;
+  border-bottom: 1.5px solid #000000 !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
   color: #000000 !important;
 }
@@ -6267,6 +6272,19 @@ body.auth-locked .mobile-bottom-nav {
   table-layout: fixed !important;
   border-collapse: collapse !important;
   border: 1.5px solid #000000 !important;
+}
+
+.print-render-table thead {
+  display: table-header-group;
+}
+
+.print-render-table tfoot {
+  display: table-row-group;
+}
+
+.print-render-table tbody tr {
+  page-break-inside: avoid;
+  break-inside: avoid;
 }
 
 .print-render-table th {
@@ -6319,7 +6337,15 @@ body.auth-locked .mobile-bottom-nav {
     padding: 0 !important;
   }
 
-  body.is-printing-from-studio>*:not(#print-studio-paper-root) {
+  body.is-printing-from-studio>*:not(#print-studio-paper-root):not(style):not(script),
+  body.is-printing-from-studio .app-header,
+  body.is-printing-from-studio .app-container,
+  body.is-printing-from-studio .tab-view,
+  body.is-printing-from-studio #final-style-view,
+  body.is-printing-from-studio #payment-sheet-view,
+  body.is-printing-from-studio .modal-backdrop,
+  body.is-printing-from-studio .mobile-bottom-nav,
+  body.is-printing-from-studio .app-footer {
     display: none !important;
   }
 
@@ -10415,17 +10441,29 @@ body.is-printing-parcha .app-footer {
 .btn-undo-redo {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  width: auto !important;
+  min-width: max-content;
   height: 30px;
-  padding: 0 9px;
+  padding: 0 10px !important;
   border-radius: calc(var(--radius-md) - 2px);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-main);
   font-size: 0.76rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease, transform 0.1s ease;
+}
+
+.btn-undo-redo svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .btn-undo-redo:hover:not(:disabled) {
@@ -10473,4 +10511,27 @@ body.is-printing-parcha .app-footer {
   .btn-undo-redo .undo-redo-label {
     display: none;
   }
+}
+
+/* Uniform Row Height & Crisp Sticky Totals for Pending Styles Table */
+#table-pending-styles tbody td {
+  height: 48px;
+  min-height: 48px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  vertical-align: middle;
+}
+
+.ps-date-floor-cell {
+  min-height: 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+#table-pending-styles tfoot td {
+  background: var(--bg-card) !important;
+  position: relative;
+  z-index: 3;
 }
