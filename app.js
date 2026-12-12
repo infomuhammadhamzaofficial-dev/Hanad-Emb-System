@@ -3117,7 +3117,7 @@ function renderPendingStylesView() {
         <td style="text-align: right; font-family: var(--font-mono);">${disCellHtml}</td>
         <td style="max-width: 240px;">
           ${canEditRemarks
-            ? `<input type="text"
+        ? `<input type="text"
                       class="inline-remark-input ps-remark-input"
                       value="${escapeHtml(item.remarks || "")}"
                       placeholder="+ Click to add remark..."
@@ -3133,7 +3133,7 @@ function renderPendingStylesView() {
                       oninput="handlePendingRemarkInput(this)"
                       onblur="handlePendingRemarkBlur(this)"
                       onkeydown="handlePendingRemarkKey(event, this, ${idx})">`
-            : `<span style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(item.remarks || "-")}</span>`}
+        : `<span style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(item.remarks || "-")}</span>`}
         </td>
         <td style="text-align: center; white-space: nowrap;">
           <div style="display: flex; gap: 4px; justify-content: center; align-items: center;">
@@ -6719,8 +6719,8 @@ function openMasterEntryModal(itemToEdit = null, preferredMode = "receiving", so
   const activeTabEl = document.querySelector(".tab-view.active");
   const resolvedSource = sourceContext || (
     activeTabEl?.id === "receiving-log-view" ? "receiving" :
-    activeTabEl?.id === "dispatch-log-view" ? "dispatch" :
-    activeTabEl?.id === "final-style-view" ? "daily" : "master"
+      activeTabEl?.id === "dispatch-log-view" ? "dispatch" :
+        activeTabEl?.id === "final-style-view" ? "daily" : "master"
   );
   window._masterEntrySourceTab = resolvedSource;
   window._masterEditingOrigContractor = itemToEdit ? toProperCase(itemToEdit.contractor_name || "") : "";
@@ -13592,6 +13592,8 @@ let printStudioHeaderBold = true;
 let printStudioHeaderPadding = 8;
 let printStudioRowPadding = 6;
 let printStudioTotalPadding = 8;
+let printStudioTotalFontSize = 9;
+let printStudioTotalBold = true;
 let printStudioBodyFontSize = 9;
 let printStudioTextAlign = "auto";
 let printStudioAutoFit = true;
@@ -13751,6 +13753,28 @@ function initPrintStudio() {
     });
   }
 
+  // Total Row Font Size Slider
+  const totalFontSlider = document.getElementById("print-total-font-size");
+  if (totalFontSlider) {
+    totalFontSlider.addEventListener("input", (e) => {
+      const val = parseFloat(e.target.value);
+      printStudioTotalFontSize = isNaN(val) ? 9 : val;
+      const valDisplay = document.getElementById("val-total-font-size");
+      if (valDisplay) valDisplay.textContent = `${e.target.value}pt`;
+      renderLiveA4Preview();
+    });
+  }
+
+  // Total Row Bold Toggle
+  const btnTotalBold = document.getElementById("btn-toggle-total-bold");
+  if (btnTotalBold) {
+    btnTotalBold.addEventListener("click", () => {
+      printStudioTotalBold = !printStudioTotalBold;
+      updateTotalBoldButtonUI();
+      renderLiveA4Preview();
+    });
+  }
+
   // Body Data Font Size Slider
   const bodyFontSlider = document.getElementById("print-body-font-size");
   if (bodyFontSlider) {
@@ -13800,6 +13824,22 @@ function updateHeaderBoldButtonUI() {
     btn.innerHTML = `<strong>𝐁 Bold</strong>`;
     btn.style.color = "#38bdf8";
     btn.style.borderColor = "#38bdf8";
+  } else {
+    btn.classList.remove("active");
+    btn.innerHTML = `Regular`;
+    btn.style.color = "var(--text-muted)";
+    btn.style.borderColor = "var(--border-color)";
+  }
+}
+
+function updateTotalBoldButtonUI() {
+  const btn = document.getElementById("btn-toggle-total-bold");
+  if (!btn) return;
+  if (printStudioTotalBold) {
+    btn.classList.add("active");
+    btn.innerHTML = `<strong>𝐁 Bold</strong>`;
+    btn.style.color = "#f59e0b";
+    btn.style.borderColor = "#f59e0b";
   } else {
     btn.classList.remove("active");
     btn.innerHTML = `Regular`;
@@ -13897,15 +13937,24 @@ function applyPrintPreset(presetId) {
   const valRowDisplay = document.getElementById("val-row-padding");
   if (valRowDisplay) valRowDisplay.textContent = `${printStudioRowPadding}px`;
 
-  // Update Total Row Height / Padding
+  // Update Total Row Height / Padding, Font Size & Bold
   printStudioTotalPadding = preset.totalPadding != null ? parseInt(preset.totalPadding, 10) : 8;
   const totalPadSlider = document.getElementById("print-total-padding");
   if (totalPadSlider) totalPadSlider.value = printStudioTotalPadding;
   const valTotalPadDisplay = document.getElementById("val-total-padding");
   if (valTotalPadDisplay) valTotalPadDisplay.textContent = `${printStudioTotalPadding}px`;
 
-  // Update Body Data Font Size
   printStudioBodyFontSize = preset.bodyFontSize != null ? parseFloat(preset.bodyFontSize) : 9;
+  printStudioTotalFontSize = preset.totalFontSize != null ? parseFloat(preset.totalFontSize) : printStudioBodyFontSize;
+  const totalFontSlider = document.getElementById("print-total-font-size");
+  if (totalFontSlider) totalFontSlider.value = printStudioTotalFontSize;
+  const valTotalFontDisplay = document.getElementById("val-total-font-size");
+  if (valTotalFontDisplay) valTotalFontDisplay.textContent = `${printStudioTotalFontSize}pt`;
+
+  printStudioTotalBold = (preset.totalBold !== false);
+  updateTotalBoldButtonUI();
+
+  // Update Body Data Font Size
   const bodyFontSlider = document.getElementById("print-body-font-size");
   if (bodyFontSlider) bodyFontSlider.value = printStudioBodyFontSize;
   const valBodyDisplay = document.getElementById("val-body-font-size");
@@ -13971,6 +14020,8 @@ function saveActivePrintPreset() {
     headerPadding: printStudioHeaderPadding,
     rowPadding: printStudioRowPadding,
     totalPadding: printStudioTotalPadding,
+    totalFontSize: printStudioTotalFontSize,
+    totalBold: printStudioTotalBold,
     bodyFontSize: printStudioBodyFontSize,
     autoFit: printStudioAutoFit,
     columns: printStudioColumns.map(c => ({
@@ -14005,6 +14056,8 @@ function saveNewPrintPreset() {
     headerPadding: printStudioHeaderPadding,
     rowPadding: printStudioRowPadding,
     totalPadding: printStudioTotalPadding,
+    totalFontSize: printStudioTotalFontSize,
+    totalBold: printStudioTotalBold,
     bodyFontSize: printStudioBodyFontSize,
     autoFit: printStudioAutoFit,
     columns: printStudioColumns.map(c => ({
@@ -14322,24 +14375,27 @@ function renderLiveA4Preview() {
         `).join("")}
       </tbody>
       <tfoot>
-        <tr class="print-total-row">
+        <tr class="print-total-row" style="height: ${Math.ceil(printStudioTotalFontSize * 1.333 * 1.15 + (printStudioTotalPadding * 2) + 2)}px !important;">
           ${colsWithEffectiveWidth.map((col, idx) => {
     const totAlign = printStudioTextAlign === 'auto' ? (idx === 0 ? 'center' : col.align) : printStudioTextAlign;
     const isColBold = Boolean(col.bold);
-    const fontWeight = (idx === 0) ? '800' : (isColBold ? '900' : '500');
+    const baseBold = printStudioTotalBold ? '900' : '600';
+    const fontWeight = (idx === 0) ? (printStudioTotalBold ? '900' : '600') : (printStudioTotalBold ? '900' : (isColBold ? '800' : '500'));
+    const totalRowHeightStyle = `height: ${Math.ceil(printStudioTotalFontSize * 1.333 * 1.15 + (printStudioTotalPadding * 2) + 2)}px !important; line-height: 1.15 !important; vertical-align: middle !important;`;
     if (idx === 0) {
-      return `<td style="text-align: ${totAlign}; font-weight: 800; font-size: ${printStudioBodyFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">TOTAL</td>`;
+      const srFont = Number(col.effectiveWidth) < 6.5 ? Math.min(printStudioTotalFontSize, 8) : printStudioTotalFontSize;
+      return `<td style="text-align: ${totAlign}; font-weight: ${baseBold}; font-size: ${srFont}pt !important; padding: ${printStudioTotalPadding}px 2px !important; white-space: nowrap !important; word-break: normal !important; letter-spacing: -0.03em; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">TOTAL</td>`;
     }
     if (col.id === "style_code") {
-      return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-size: ${printStudioBodyFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${rows.length} Styles</td>`;
+      return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-size: ${printStudioTotalFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${rows.length} Styles</td>`;
     }
     if (totals[col.id] != null) {
       const formattedVal = (col.id === "total")
         ? `Rs. ${Math.round(totals[col.id]).toLocaleString()}`
         : totals[col.id].toLocaleString();
-      return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-family: monospace; font-size: ${printStudioBodyFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${formattedVal}</td>`;
+      return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-family: monospace; font-size: ${printStudioTotalFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${formattedVal}</td>`;
     }
-    return `<td style="border: 1.5px solid #000000; background: #e2e8f0; padding: ${printStudioTotalPadding}px 4px !important;"></td>`;
+    return `<td style="border: 1.5px solid #000000; background: #e2e8f0; padding: ${printStudioTotalPadding}px 4px !important; font-size: ${printStudioTotalFontSize}pt !important; ${totalRowHeightStyle}"></td>`;
   }).join("")}
         </tr>
       </tfoot>

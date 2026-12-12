@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=91">
+  <link rel="stylesheet" href="style.css?v=92">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -5101,8 +5101,8 @@
             <div
               style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 0.55rem; margin-bottom: 0.55rem;">
               <label
-                style="font-size: 0.725rem; font-weight: 700; color: #10b981; text-transform: uppercase; margin-bottom: 0.4rem; display: block;">Row
-                Heights & Data Font Size:</label>
+                style="font-size: 0.725rem; font-weight: 700; color: #10b981; text-transform: uppercase; margin-bottom: 0.4rem; display: block;">Data Row
+                Height & Font Size:</label>
 
               <!-- Data Row Height -->
               <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
@@ -5113,21 +5113,44 @@
                   style="font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; width: 34px; text-align: right; color: var(--text-main);">6px</span>
               </div>
 
-              <!-- Total Row Height -->
-              <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
-                <span style="font-size: 0.7rem; color: var(--text-muted); width: 78px;">Total Height:</span>
-                <input type="range" id="print-total-padding" min="0" max="24" value="8" step="1"
-                  class="print-col-slider" style="flex: 1;">
-                <span id="val-total-padding"
-                  style="font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; width: 34px; text-align: right; color: var(--text-main);">8px</span>
-              </div>
-
               <!-- Data Font Size -->
               <div style="display: flex; align-items: center; gap: 0.5rem;">
                 <span style="font-size: 0.7rem; color: var(--text-muted); width: 78px;">Data Font:</span>
                 <input type="range" id="print-body-font-size" min="5" max="14" value="9" step="0.5"
                   class="print-col-slider" style="flex: 1;">
                 <span id="val-body-font-size"
+                  style="font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; width: 34px; text-align: right; color: var(--text-main);">9pt</span>
+              </div>
+            </div>
+
+            <!-- Total Row Format & Height Box -->
+            <div
+              style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 0.55rem; margin-bottom: 0.55rem;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                <label
+                  style="font-size: 0.725rem; font-weight: 700; color: #f59e0b; text-transform: uppercase; margin-bottom: 0;">Total
+                  Row Format & Height:</label>
+                <button type="button" class="btn btn-secondary btn-xs active" id="btn-toggle-total-bold"
+                  style="padding: 2px 8px; font-weight: 800; font-size: 0.75rem; border-color: #f59e0b; color: #f59e0b;">
+                  𝐁 Bold
+                </button>
+              </div>
+
+              <!-- Total Row Height -->
+              <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
+                <span style="font-size: 0.7rem; color: var(--text-muted); width: 78px;">Total Height:</span>
+                <input type="range" id="print-total-padding" min="0" max="28" value="8" step="1"
+                  class="print-col-slider" style="flex: 1;">
+                <span id="val-total-padding"
+                  style="font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; width: 34px; text-align: right; color: var(--text-main);">8px</span>
+              </div>
+
+              <!-- Total Row Font Size -->
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span style="font-size: 0.7rem; color: var(--text-muted); width: 78px;">Total Font:</span>
+                <input type="range" id="print-total-font-size" min="5" max="16" value="9" step="0.5"
+                  class="print-col-slider" style="flex: 1;">
+                <span id="val-total-font-size"
                   style="font-family: var(--font-mono); font-size: 0.75rem; font-weight: 800; width: 34px; text-align: right; color: var(--text-main);">9pt</span>
               </div>
             </div>
@@ -6421,13 +6444,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=91"></script>
-  <script src="db.js?v=91"></script>
-  <script src="app.js?v=91"></script>
+  <script src="data.js?v=92"></script>
+  <script src="db.js?v=92"></script>
+  <script src="app.js?v=92"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=91').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=92').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
