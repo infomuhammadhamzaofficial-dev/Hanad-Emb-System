@@ -13582,6 +13582,231 @@ const PRINT_STUDIO_DEFAULTS = {
         ]
       }
     ]
+  },
+  wages_sheet: {
+    title: "Contractor Wages & Commission Sheet",
+    subtitle: "Contractor Style Production, Cariger Pay, Commission Split & Balance",
+    defaultOrientation: "landscape",
+    defaultFontSize: "compact",
+    columns: [
+      { id: "sr_no", label: "SR", defaultWidth: 4, currentWidth: 4, enabled: true, align: "center" },
+      { id: "style_code", label: "STYLE CODE", defaultWidth: 10, currentWidth: 10, enabled: true, align: "left" },
+      { id: "category", label: "CAT", defaultWidth: 6, currentWidth: 6, enabled: true, align: "center" },
+      { id: "cutting_qty", label: "CUTTING", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "pcs_qty", label: "PCS QTY", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "contractor_rate", label: "CONT RATE", defaultWidth: 6, currentWidth: 6, enabled: false, align: "right" },
+      { id: "karigar_rate", label: "KAR RATE", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "commission_pc", label: "COMM/PC", defaultWidth: 6, currentWidth: 6, enabled: false, align: "right" },
+      { id: "commission_total", label: "TOTAL COMM", defaultWidth: 8, currentWidth: 8, enabled: false, align: "right" },
+      { id: "cariger_amount", label: "CARIGER AMT", defaultWidth: 9, currentWidth: 9, enabled: true, align: "right" },
+      { id: "other_rec_pcs", label: "OTHER REC", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "deduction_pcs", label: "DEDUCTION", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "balance_pcs", label: "BALANCE", defaultWidth: 7, currentWidth: 7, enabled: true, align: "right" },
+      { id: "remarks", label: "REMARKS", defaultWidth: 15, currentWidth: 15, enabled: true, align: "left" }
+    ],
+    presets: [
+      {
+        id: "default",
+        name: "Contractor Slip (Hide Comm)",
+        orientation: "landscape",
+        fontSize: "compact",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 4 },
+          { id: "style_code", enabled: true, width: 11 },
+          { id: "category", enabled: true, width: 6 },
+          { id: "cutting_qty", enabled: true, width: 7 },
+          { id: "pcs_qty", enabled: true, width: 7 },
+          { id: "contractor_rate", enabled: false, width: 6 },
+          { id: "karigar_rate", enabled: true, width: 7 },
+          { id: "commission_pc", enabled: false, width: 6 },
+          { id: "commission_total", enabled: false, width: 8 },
+          { id: "cariger_amount", enabled: true, width: 10 },
+          { id: "other_rec_pcs", enabled: true, width: 8 },
+          { id: "deduction_pcs", enabled: true, width: 7 },
+          { id: "balance_pcs", enabled: true, width: 8 },
+          { id: "remarks", enabled: true, width: 15 }
+        ]
+      },
+      {
+        id: "full_wages",
+        name: "Full Breakdown (All 14 Cols)",
+        orientation: "landscape",
+        fontSize: "compact",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 4 },
+          { id: "style_code", enabled: true, width: 10 },
+          { id: "category", enabled: true, width: 6 },
+          { id: "cutting_qty", enabled: true, width: 7 },
+          { id: "pcs_qty", enabled: true, width: 7 },
+          { id: "contractor_rate", enabled: true, width: 6 },
+          { id: "karigar_rate", enabled: true, width: 6 },
+          { id: "commission_pc", enabled: true, width: 6 },
+          { id: "commission_total", enabled: true, width: 8 },
+          { id: "cariger_amount", enabled: true, width: 9 },
+          { id: "other_rec_pcs", enabled: true, width: 6 },
+          { id: "deduction_pcs", enabled: true, width: 6 },
+          { id: "balance_pcs", enabled: true, width: 6 },
+          { id: "remarks", enabled: true, width: 13 }
+        ]
+      },
+      {
+        id: "portrait_slip",
+        name: "Portrait Contractor Slip",
+        orientation: "portrait",
+        fontSize: "normal",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 5 },
+          { id: "style_code", enabled: true, width: 15 },
+          { id: "category", enabled: true, width: 9 },
+          { id: "cutting_qty", enabled: true, width: 10 },
+          { id: "pcs_qty", enabled: true, width: 10 },
+          { id: "contractor_rate", enabled: false, width: 6 },
+          { id: "karigar_rate", enabled: true, width: 9 },
+          { id: "commission_pc", enabled: false, width: 6 },
+          { id: "commission_total", enabled: false, width: 8 },
+          { id: "cariger_amount", enabled: true, width: 13 },
+          { id: "other_rec_pcs", enabled: false, width: 8 },
+          { id: "deduction_pcs", enabled: true, width: 9 },
+          { id: "balance_pcs", enabled: true, width: 10 },
+          { id: "remarks", enabled: true, width: 16 }
+        ]
+      }
+    ]
+  },
+  wages_all: {
+    title: "All Contractors Wages Summary",
+    subtitle: "Period Contractor Settlement, Commission Split & Net Payable Summary",
+    defaultOrientation: "landscape",
+    defaultFontSize: "compact",
+    columns: [
+      { id: "sr_no", label: "SR", defaultWidth: 4, currentWidth: 4, enabled: true, align: "center" },
+      { id: "contractor_name", label: "CONTRACTOR", defaultWidth: 13, currentWidth: 13, enabled: true, align: "left" },
+      { id: "styles_count", label: "STYLES", defaultWidth: 6, currentWidth: 6, enabled: true, align: "center" },
+      { id: "total_pcs", label: "TOTAL PCS", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "cariger_amount", label: "CARIGER AMT", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "total_commission", label: "TOTAL COMM", defaultWidth: 9, currentWidth: 9, enabled: true, align: "right" },
+      { id: "comm_pct", label: "COMM %", defaultWidth: 7, currentWidth: 7, enabled: true, align: "center" },
+      { id: "cont_comm", label: "CONT COMM", defaultWidth: 9, currentWidth: 9, enabled: true, align: "right" },
+      { id: "cariger_plus_cont", label: "CARIGER + CONT", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "head_comm", label: "HEAD COMM", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "advance_net", label: "ADV / RET", defaultWidth: 8, currentWidth: 8, enabled: true, align: "right" },
+      { id: "net_payable", label: "NET PAYABLE", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" }
+    ],
+    presets: [
+      {
+        id: "default",
+        name: "Full All Contractors Landscape",
+        orientation: "landscape",
+        fontSize: "compact",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 4 },
+          { id: "contractor_name", enabled: true, width: 13 },
+          { id: "styles_count", enabled: true, width: 6 },
+          { id: "total_pcs", enabled: true, width: 8 },
+          { id: "cariger_amount", enabled: true, width: 10 },
+          { id: "total_commission", enabled: true, width: 9 },
+          { id: "comm_pct", enabled: true, width: 7 },
+          { id: "cont_comm", enabled: true, width: 9 },
+          { id: "cariger_plus_cont", enabled: true, width: 10 },
+          { id: "head_comm", enabled: true, width: 8 },
+          { id: "advance_net", enabled: true, width: 8 },
+          { id: "net_payable", enabled: true, width: 10 }
+        ]
+      },
+      {
+        id: "net_portrait",
+        name: "Portrait Net Payable Sheet",
+        orientation: "portrait",
+        fontSize: "normal",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 5 },
+          { id: "contractor_name", enabled: true, width: 18 },
+          { id: "styles_count", enabled: true, width: 8 },
+          { id: "total_pcs", enabled: true, width: 11 },
+          { id: "cariger_amount", enabled: true, width: 14 },
+          { id: "total_commission", enabled: false, width: 9 },
+          { id: "comm_pct", enabled: false, width: 7 },
+          { id: "cont_comm", enabled: true, width: 13 },
+          { id: "cariger_plus_cont", enabled: true, width: 15 },
+          { id: "head_comm", enabled: false, width: 8 },
+          { id: "advance_net", enabled: true, width: 11 },
+          { id: "net_payable", enabled: true, width: 15 }
+        ]
+      }
+    ]
+  },
+  wages_joint: {
+    title: "Joint / Split Styles Sheet",
+    subtitle: "Multi-Contractor Style Allocations & Unassigned Balances",
+    defaultOrientation: "landscape",
+    defaultFontSize: "normal",
+    columns: [
+      { id: "sr_no", label: "SR", defaultWidth: 5, currentWidth: 5, enabled: true, align: "center" },
+      { id: "style_code", label: "STYLE CODE", defaultWidth: 14, currentWidth: 14, enabled: true, align: "left" },
+      { id: "category", label: "CATEGORY", defaultWidth: 9, currentWidth: 9, enabled: true, align: "center" },
+      { id: "raw_contractor", label: "CONTRACTORS", defaultWidth: 18, currentWidth: 18, enabled: true, align: "left" },
+      { id: "cutting_qty", label: "CUTTING", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "prod_pcs_qty", label: "PROD PCS", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "assigned_pcs", label: "ASSIGNED", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "remaining_pcs", label: "UNASSIGNED", defaultWidth: 10, currentWidth: 10, enabled: true, align: "right" },
+      { id: "status", label: "STATUS", defaultWidth: 14, currentWidth: 14, enabled: true, align: "center" }
+    ],
+    presets: [
+      {
+        id: "default",
+        name: "Standard Landscape Split Queue",
+        orientation: "landscape",
+        fontSize: "normal",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 5 },
+          { id: "style_code", enabled: true, width: 14 },
+          { id: "category", enabled: true, width: 9 },
+          { id: "raw_contractor", enabled: true, width: 18 },
+          { id: "cutting_qty", enabled: true, width: 10 },
+          { id: "prod_pcs_qty", enabled: true, width: 10 },
+          { id: "assigned_pcs", enabled: true, width: 10 },
+          { id: "remaining_pcs", enabled: true, width: 10 },
+          { id: "status", enabled: true, width: 14 }
+        ]
+      }
+    ]
+  },
+  wages_advances: {
+    title: "Contractor Advance & Return Ledger",
+    subtitle: "Advance Payments, Returns to Head & Extra Deductions",
+    defaultOrientation: "portrait",
+    defaultFontSize: "normal",
+    columns: [
+      { id: "sr_no", label: "SR", defaultWidth: 6, currentWidth: 6, enabled: true, align: "center" },
+      { id: "entry_date", label: "DATE", defaultWidth: 14, currentWidth: 14, enabled: true, align: "center" },
+      { id: "contractor_name", label: "CONTRACTOR", defaultWidth: 20, currentWidth: 20, enabled: true, align: "left" },
+      { id: "entry_type", label: "TYPE", defaultWidth: 18, currentWidth: 18, enabled: true, align: "center" },
+      { id: "amount", label: "AMOUNT (PKR)", defaultWidth: 16, currentWidth: 16, enabled: true, align: "right" },
+      { id: "remarks", label: "NOTES / REMARKS", defaultWidth: 26, currentWidth: 26, enabled: true, align: "left" }
+    ],
+    presets: [
+      {
+        id: "default",
+        name: "Standard Portrait Ledger",
+        orientation: "portrait",
+        fontSize: "normal",
+        autoFit: true,
+        columns: [
+          { id: "sr_no", enabled: true, width: 6 },
+          { id: "entry_date", enabled: true, width: 14 },
+          { id: "contractor_name", enabled: true, width: 20 },
+          { id: "entry_type", enabled: true, width: 18 },
+          { id: "amount", enabled: true, width: 16 },
+          { id: "remarks", enabled: true, width: 26 }
+        ]
+      }
+    ]
   }
 };
 
@@ -14172,15 +14397,28 @@ function updatePreviewZoom() {
   previewPaper.style.transform = `scale(${scale})`;
 }
 
-function getPrintStudioSheetData(sheetType) {
+function getActiveWagesPrintSheetType() {
+  if (typeof _wagesActiveSubTab !== "string") return "wages_sheet";
+  if (_wagesActiveSubTab === "all") return "wages_all";
+  if (_wagesActiveSubTab === "joint") return "wages_joint";
+  if (_wagesActiveSubTab === "advances") return "wages_advances";
+  return "wages_sheet";
+}
+
+function getPrintStudioSheetData(sheetType, enabledColIds = []) {
   const numericCols = new Set([
     "cut_qty", "received_qty", "balance_from_stock", "balance_stock",
     "dispatch_from_hemb", "dispatch_hemb", "balance_from_hemb", "balance_hemb",
     "total_balance", "pcs_qty", "rate", "total", "prod_pcs_qty", "carigar_rate", "commission", "rate_total",
-    "expected_qty", "dispatch_qty"
+    "expected_qty", "dispatch_qty",
+    "cutting_qty", "contractor_rate", "karigar_rate", "commission_pc", "commission_total", "cariger_amount",
+    "other_rec_pcs", "deduction_pcs", "balance_pcs", "styles_count", "total_pcs",
+    "total_commission", "cont_comm", "cariger_plus_cont", "head_comm", "advance_net", "net_payable",
+    "assigned_pcs", "remaining_pcs", "amount"
   ]);
   const totals = {};
   let rows = [];
+  const meta = { dynamicTitle: "", summaryBarHtml: "" };
 
   if (sheetType === "master") {
     const list = (typeof getFilteredMasterInventory === "function")
@@ -14269,6 +14507,112 @@ function getPrintStudioSheetData(sheetType) {
       dispatch_qty: Number(item.dispatch_qty) || 0,
       remarks: item.remarks || "-"
     }));
+  } else if (sheetType === "wages_sheet") {
+    const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    let activeContName = (typeof _wagesActiveSubTab === "string" && _wagesActiveSubTab.startsWith("contractor:"))
+      ? _wagesActiveSubTab.slice("contractor:".length)
+      : "";
+    const allSummaryList = window.db?.getAllContractorsWagesSummary ? window.db.getAllContractorsWagesSummary(period) : [];
+    if (!activeContName && allSummaryList.length > 0) {
+      activeContName = allSummaryList[0].contractor_name;
+    }
+    const splitRowsPeriod = window.db?.getContractorPaySplits ? window.db.getContractorPaySplits(period) : [];
+    const list = activeContName && window.db?.getContractorPaySplits
+      ? window.db.getContractorPaySplits(period, activeContName).filter(r =>
+          !searchQuery ||
+          (r.style_code || "").toLowerCase().includes(searchQuery) ||
+          (r.category || "").toLowerCase().includes(searchQuery) ||
+          (r.remarks || "").toLowerCase().includes(searchQuery)
+        )
+      : [];
+
+    rows = list.map((r, i) => {
+      const m = window.db.computeContractorPayRowMetrics(r, splitRowsPeriod);
+      return {
+        sr_no: i + 1,
+        style_code: r.style_code || "",
+        category: r.category || "SHIRT",
+        cutting_qty: Number(m.cuttingQty) || 0,
+        pcs_qty: Number(m.pcsQty) || 0,
+        contractor_rate: Number(m.contractorRate) || 0,
+        karigar_rate: Number(m.karigarRate) || 0,
+        commission_pc: Number((m.commPerPc || 0).toFixed(2)),
+        commission_total: Math.round(Number(m.commissionTotalRaw) || 0),
+        cariger_amount: Math.round(Number(m.carigerAmount) || 0),
+        other_rec_pcs: Number(m.otherRecPcs) || 0,
+        deduction_pcs: Number(m.deductionPcs) || 0,
+        balance_pcs: Number(m.balancePcs) || 0,
+        remarks: r.remarks || "-"
+      };
+    });
+
+    meta.dynamicTitle = `${activeContName ? activeContName.toUpperCase() + " — " : ""}WAGES SHEET (${period || "CURRENT PERIOD"})`;
+  } else if (sheetType === "wages_all") {
+    const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const list = window.db?.getAllContractorsWagesSummary
+      ? window.db.getAllContractorsWagesSummary(period).filter(r =>
+          !searchQuery || (r.contractor_name || "").toLowerCase().includes(searchQuery)
+        )
+      : [];
+    rows = list.map((c, i) => ({
+      sr_no: i + 1,
+      contractor_name: c.contractor_name || "-",
+      styles_count: Number(c.stylesCount) || 0,
+      total_pcs: Number(c.totalPcs) || 0,
+      cariger_amount: Math.round(Number(c.totalCarigerAmount) || 0),
+      total_commission: Math.round(Number(c.totalCommission) || 0),
+      comm_pct: c.isMixedPct ? "Mixed" : `${c.contPct}/${c.headPct}%`,
+      cont_comm: Math.round(Number(c.contractorComm60) || 0),
+      cariger_plus_cont: Math.round(Number(c.carigerPlus60) || 0),
+      head_comm: Math.round(Number(c.headComm40) || 0),
+      advance_net: Math.round((c.advanceReturned || 0) - (c.advanceGiven || 0) - (c.extraDeduction || 0)),
+      net_payable: Math.round(Number(c.netPayable) || 0)
+    }));
+    meta.dynamicTitle = `ALL CONTRACTORS WAGES SUMMARY (${period || "CURRENT PERIOD"})`;
+  } else if (sheetType === "wages_joint") {
+    const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const list = (typeof getJointPaymentEntriesForPeriod === "function")
+      ? getJointPaymentEntriesForPeriod(period).filter(j =>
+          !searchQuery ||
+          (j.style_code || "").toLowerCase().includes(searchQuery) ||
+          (j.raw_contractor || "").toLowerCase().includes(searchQuery) ||
+          (j.category || "").toLowerCase().includes(searchQuery)
+        )
+      : [];
+    rows = list.map((j, i) => ({
+      sr_no: i + 1,
+      style_code: j.style_code || "",
+      category: j.category || "SHIRT",
+      raw_contractor: j.raw_contractor || "-",
+      cutting_qty: Number(j.cutting_qty) || 0,
+      prod_pcs_qty: Number(j.prod_pcs_qty) || 0,
+      assigned_pcs: Number(j.assignedPcs) || 0,
+      remaining_pcs: Number(j.remainingPcs) || 0,
+      status: j.splitsCount === 0 ? "Pending Split" : (j.remainingPcs === 0 ? `Complete (${j.splitsCount} Cont)` : `${j.splitsCount} Cont (${j.remainingPcs} Rem)`)
+    }));
+    meta.dynamicTitle = `JOINT / SPLIT STYLES SHEET (${period || "CURRENT PERIOD"})`;
+  } else if (sheetType === "wages_advances") {
+    const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const list = window.db?.getContractorAdvances
+      ? window.db.getContractorAdvances(period).filter(a =>
+          !searchQuery ||
+          (a.contractor_name || "").toLowerCase().includes(searchQuery) ||
+          (a.notes || "").toLowerCase().includes(searchQuery)
+        )
+      : [];
+    rows = list.map((a, i) => ({
+      sr_no: i + 1,
+      entry_date: a.entry_date || "-",
+      contractor_name: a.contractor_name || "-",
+      entry_type: a.entry_type === "return" ? "Return to Head" : (a.entry_type === "deduction" ? "Extra Deduction" : "Advance Given"),
+      amount: Math.round(Number(a.amount) || 0),
+      remarks: a.notes || "-"
+    }));
+    meta.dynamicTitle = `ADVANCE & RETURN LEDGER (${period || "CURRENT PERIOD"})`;
   } else {
     const list = window.db?.getFinalStyles ? window.db.getFinalStyles() : [];
     rows = list.map((f, i) => ({
@@ -14291,7 +14635,7 @@ function getPrintStudioSheetData(sheetType) {
     }
   });
 
-  return { rows, totals, numericCols };
+  return { rows, totals, numericCols, meta };
 }
 
 function renderLiveA4Preview() {
@@ -14306,14 +14650,15 @@ function renderLiveA4Preview() {
     effectiveWidth: printStudioAutoFit ? (((Number(c.currentWidth) || 0) / totalWidth) * 100).toFixed(2) : (Number(c.currentWidth) || 10)
   }));
 
-  const { rows, totals, numericCols } = getPrintStudioSheetData(printStudioActiveSheet);
+  const { rows, totals, numericCols, meta } = getPrintStudioSheetData(printStudioActiveSheet, activeCols.map(c => c.id));
   const nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dateStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const headerTitle = (meta && meta.dynamicTitle) ? meta.dynamicTitle : sheetCfg.title;
 
   const headerHtml = `
     <div class="print-strip-header">
       <div style="font-size: 7.5pt; font-weight: 700;">Time: ${escapeHtml(nowStr)}</div>
-      <div style="font-size: 9.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em;">Hand Embroidery — ${escapeHtml(sheetCfg.title)}</div>
+      <div style="font-size: 9.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em;">Hand Embroidery — ${escapeHtml(headerTitle)}</div>
       <div style="font-size: 7.5pt; font-weight: 700;">Date: ${escapeHtml(dateStr)}</div>
     </div>
   `;
@@ -14389,9 +14734,13 @@ function renderLiveA4Preview() {
     if (col.id === "style_code") {
       return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-size: ${printStudioTotalFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${rows.length} Styles</td>`;
     }
+    if (col.id === "contractor_name" && !colsWithEffectiveWidth.some(c => c.id === "style_code")) {
+      return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-size: ${printStudioTotalFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${rows.length} ${printStudioActiveSheet === "wages_all" ? "Contractors" : "Entries"}</td>`;
+    }
     if (totals[col.id] != null) {
-      const formattedVal = (col.id === "total")
-        ? `Rs. ${Math.round(totals[col.id]).toLocaleString()}`
+      const currencyTotalCols = new Set(["total", "cariger_amount", "total_commission", "cont_comm", "cariger_plus_cont", "head_comm", "advance_net", "net_payable", "amount", "commission_total"]);
+      const formattedVal = currencyTotalCols.has(col.id)
+        ? `${totals[col.id] < 0 ? "-" : ""}Rs. ${Math.abs(Math.round(totals[col.id])).toLocaleString()}`
         : totals[col.id].toLocaleString();
       return `<td style="text-align: ${totAlign}; font-weight: ${fontWeight}; font-family: monospace; font-size: ${printStudioTotalFontSize}pt !important; padding: ${printStudioTotalPadding}px 4px !important; ${totalRowHeightStyle} border: 1.5px solid #000000; background: #e2e8f0; color: #000000;">${formattedVal}</td>`;
     }
@@ -16387,6 +16736,10 @@ function initWhatsAppTableController() {
   document.getElementById("btn-studio-whatsapp-image")?.addEventListener("click", () => {
     if (typeof closeModal === "function") closeModal("modal-print-studio");
     const active = (typeof printStudioActiveSheet !== "undefined" && printStudioActiveSheet) ? printStudioActiveSheet : "daily";
+    if (active.startsWith("wages_") && typeof exportContractorWagesWhatsAppImage === "function") {
+      exportContractorWagesWhatsAppImage();
+      return;
+    }
     openWhatsAppTableImageModal(active);
   });
 }
@@ -17105,7 +17458,7 @@ function initContractorWagesView() {
   });
 
   document.getElementById("btn-wages-print")?.addEventListener("click", () => {
-    openWagesPrintConfigModal();
+    openPrintStudio(getActiveWagesPrintSheetType());
   });
 
   document.getElementById("btn-wages-clear-period")?.addEventListener("click", () => {
@@ -19304,61 +19657,7 @@ function getWagesPrintTabKey() {
 }
 
 function openWagesPrintConfigModal() {
-  const thead = document.getElementById("thead-contractor-wages");
-  const grid = document.getElementById("wages-print-cols-grid");
-  const labelEl = document.getElementById("wages-print-sheet-label");
-  if (!thead || !grid) {
-    printContractorWagesSheet();
-    return;
-  }
-
-  const ths = Array.from(thead.querySelectorAll("th"));
-  const columns = [];
-  ths.forEach((th, idx) => {
-    const label = th.textContent.replace(/\s+/g, " ").trim();
-    if (!label || /^(actions?|open sheet)$/i.test(label)) return;
-    columns.push({ idx, label });
-  });
-
-  if (columns.length === 0) {
-    showToast("Print ke liye koi column maujood nahi hai.", "warning");
-    return;
-  }
-
-  const tabKey = getWagesPrintTabKey();
-  const storageKey = `craftflow_wages_print_cols_v1_${tabKey}`;
-  let savedCols = null;
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) savedCols = JSON.parse(raw);
-  } catch (e) { savedCols = null; }
-
-  const activeContName = _wagesActiveSubTab.startsWith("contractor:")
-    ? _wagesActiveSubTab.slice("contractor:".length)
-    : (_wagesActiveSubTab === "all" ? "All Cont Pay Sheet" : _wagesActiveSubTab.toUpperCase());
-  if (labelEl) labelEl.textContent = `Active Sheet: ${activeContName}`;
-
-  const savedSet = Array.isArray(savedCols) ? new Set(savedCols.map(s => String(s).toLowerCase())) : null;
-  grid.innerHTML = columns.map(col => {
-    const low = col.label.toLowerCase();
-    const isHeadCol = low.includes("head 40") || low.includes("head commission") || low.includes("head comm") || (low.includes("head") && low.includes("comm"));
-    const isChecked = savedSet
-      ? savedSet.has(low)
-      : !isHeadCol;
-    return `
-      <label style="display:flex; align-items:center; gap:0.45rem; padding:0.45rem 0.6rem; border:1px solid var(--border); border-radius:8px; background:var(--surface-2, rgba(255,255,255,0.03)); cursor:pointer; font-size:0.8rem; font-weight:600;">
-        <input type="checkbox" class="wages-print-col-chk" data-col-idx="${col.idx}" data-col-label="${escapeHtml(col.label)}" ${isChecked ? "checked" : ""} style="width:15px; height:15px; accent-color:var(--primary);">
-        <span>${escapeHtml(col.label)}</span>
-      </label>
-    `;
-  }).join("");
-
-  const headChk = document.getElementById("chk-wages-print-head40");
-  if (headChk) {
-    headChk.checked = localStorage.getItem("craftflow_wages_print_head40_v1") === "1";
-  }
-
-  openModal("modal-wages-print-config");
+  openPrintStudio(getActiveWagesPrintSheetType());
 }
 window.openWagesPrintConfigModal = openWagesPrintConfigModal;
 

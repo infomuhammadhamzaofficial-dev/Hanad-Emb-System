@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=92">
+  <link rel="stylesheet" href="style.css?v=94">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -4980,6 +4980,10 @@
               <option value="distribution">📦 Work Distribution &amp; Allocation Sheet</option>
               <option value="pending_styles">⏳ Pending Styles &amp; Zero-Challan Sheet</option>
               <option value="payment">💰 Rate Approval & Payment Summary Sheet</option>
+              <option value="wages_sheet">🧮 Wages: Contractor Style Sheet</option>
+              <option value="wages_all">🧮 Wages: All Contractors Summary</option>
+              <option value="wages_joint">✂️ Wages: Joint / Split Styles</option>
+              <option value="wages_advances">💸 Wages: Advance / Return Ledger</option>
             </select>
           </div>
 
@@ -6444,13 +6448,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=92"></script>
-  <script src="db.js?v=92"></script>
-  <script src="app.js?v=92"></script>
+  <script src="data.js?v=94"></script>
+  <script src="db.js?v=94"></script>
+  <script src="app.js?v=94"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=92').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=94').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
