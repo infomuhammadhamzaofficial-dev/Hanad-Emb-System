@@ -26,6 +26,7 @@ function initApp() {
   try { initPendingStylesView(); } catch (e) { console.error("Pending Styles init error:", e); }
   try { initPendingStyleModal(); } catch (e) { console.error("Pending Style Modal init error:", e); }
   try { initGlobalUndoRedo(); } catch (e) { console.error("Undo/Redo init error:", e); }
+  try { initFloatingCalculator(); } catch (e) { console.error("Calculator init error:", e); }
   try { initFinalStyleView(); } catch (e) { console.error("Final Style init error:", e); }
   try { initContractorsView(); } catch (e) { console.error("Contractors init error:", e); }
   try { initPaymentSheetView(); } catch (e) { console.error("Payment Sheet init error:", e); }
@@ -423,8 +424,59 @@ function initNavigation() {
     neonPill.addEventListener("click", () => switchTab("neon-sync"));
   }
 
+  // Keyboard tab navigation (Chrome-safe shortcuts):
+  // 1) Alt + PageDown / Alt + PageUp
+  // 2) Ctrl + ] / Ctrl + [
+  // 3) Ctrl + Alt + ArrowRight / ArrowLeft (plus Ctrl + PageUp/Down in PWA/App mode)
+  window.addEventListener("keydown", (e) => {
+    if (e.shiftKey || e.metaKey) return;
+
+    let step = 0;
+    if ((e.altKey || e.ctrlKey) && !(e.ctrlKey && e.altKey) && (e.key === "PageDown" || e.key === "PageUp")) {
+      step = e.key === "PageDown" ? 1 : -1;
+    } else if (e.ctrlKey && !e.altKey && (e.key === "]" || e.key === "[" || e.code === "BracketRight" || e.code === "BracketLeft")) {
+      step = (e.key === "]" || e.code === "BracketRight") ? 1 : -1;
+    } else if (e.ctrlKey && e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      step = e.key === "ArrowRight" ? 1 : -1;
+    }
+
+    if (step === 0) return;
+
+    const authOverlay = document.getElementById("auth-screen-overlay");
+    const isAuthOpen = authOverlay && (
+      typeof getComputedStyle === "function"
+        ? getComputedStyle(authOverlay).display !== "none"
+        : (authOverlay.style.display === "flex" || authOverlay.style.display === "block")
+    );
+    if (isAuthOpen) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    stepVisibleNavTab(step);
+  }, true);
+
   initMobileNav();
 }
+
+function stepVisibleNavTab(step = 1) {
+  const visibleBtns = Array.from(document.querySelectorAll(".nav-tab-btn"))
+    .filter(btn => btn.getAttribute("data-tab") && btn.style.display !== "none");
+  if (visibleBtns.length <= 1) return false;
+
+  const activeId = (typeof getActiveTabId === "function") ? getActiveTabId() : "";
+  let curIdx = visibleBtns.findIndex(btn => btn.classList && btn.classList.contains("active"));
+  if (curIdx === -1) curIdx = visibleBtns.findIndex(btn => btn.getAttribute("data-tab") === activeId);
+  if (curIdx === -1) curIdx = 0;
+
+  const nextIdx = (curIdx + step + visibleBtns.length) % visibleBtns.length;
+  const targetTab = visibleBtns[nextIdx].getAttribute("data-tab");
+  if (targetTab) {
+    switchTab(targetTab);
+    return true;
+  }
+  return false;
+}
+window.stepVisibleNavTab = stepVisibleNavTab;
 
 function initMobileNav() {
   const toggleBtn = document.getElementById("btn-mobile-menu-toggle");
@@ -3891,6 +3943,441 @@ function initGlobalUndoRedo() {
   updateUndoRedoButtonsUI();
 }
 window.initGlobalUndoRedo = initGlobalUndoRedo;
+
+// -------------------------------------------------------------
+// DRAGGABLE FLOATING CALCULATOR WINDOW (Ctrl+Q & Header Button)
+// -------------------------------------------------------------
+const calcState = {
+  isOpen: false,
+  display: "0",
+  prevVal: null,
+  pendingOp: null,
+  waitingForNext: false,
+  lastRepeatOp: null,
+  lastRepeatOperand: null,
+  justEvaluated: false,
+  exprText: "",
+  history: []
+};
+
+function formatCalcDisplayNumber(rawStr) {
+  const str = String(rawStr ?? "0");
+  if (str === "Error" || str === "-Error") return "Error";
+  if (str.endsWith(".")) {
+    const intPart = str.slice(0, -1);
+    const n = Number(intPart);
+    return (isNaN(n) ? intPart : n.toLocaleString("en-US")) + ".";
+  }
+  if (str.includes(".")) {
+    const [intPart, decPart] = str.split(".");
+    const sign = intPart.startsWith("-") ? "-" : "";
+    const absInt = sign ? intPart.slice(1) : intPart;
+    const formattedInt = absInt ? Number(absInt).toLocaleString("en-US") : "0";
+    return `${sign}${formattedInt}.${decPart}`;
+  }
+  const num = Number(str);
+  if (!isFinite(num)) return "Error";
+  return num.toLocaleString("en-US", { maximumFractionDigits: 10 });
+}
+
+function formatCalcOpSymbol(op) {
+  if (op === "*") return "×";
+  if (op === "/") return "÷";
+  if (op === "-") return "−";
+  return op || "";
+}
+
+function computeCalcBinary(a, op, b) {
+  const x = Number(a);
+  const y = Number(b);
+  if (!isFinite(x) || !isFinite(y)) return NaN;
+  let res = y;
+  if (op === "+") res = x + y;
+  else if (op === "-") res = x - y;
+  else if (op === "*") res = x * y;
+  else if (op === "/") {
+    if (y === 0) return NaN;
+    res = x / y;
+  }
+  return parseFloat(res.toFixed(10));
+}
+
+function renderFloatingCalculator() {
+  const mainEl = document.getElementById("calc-main-display");
+  const exprEl = document.getElementById("calc-expr-display");
+  const histEl = document.getElementById("calc-history-strip");
+
+  if (mainEl) mainEl.textContent = formatCalcDisplayNumber(calcState.display);
+  if (exprEl) exprEl.textContent = calcState.exprText || "\u00A0";
+
+  if (histEl) {
+    if (calcState.history.length > 0) {
+      histEl.classList.add("has-items");
+      histEl.innerHTML = calcState.history.map((h, i) => `
+        <button type="button" class="calc-hist-chip" onclick="useCalcHistoryItem(${i})" title="Click to reuse ${escapeHtml(h.result)}">
+          ${escapeHtml(h.expr)} = <strong>${escapeHtml(formatCalcDisplayNumber(h.result))}</strong>
+        </button>
+      `).join("");
+    } else {
+      histEl.classList.remove("has-items");
+      histEl.innerHTML = "";
+    }
+  }
+}
+
+window.useCalcHistoryItem = function (idx) {
+  const item = calcState.history[idx];
+  if (!item) return;
+  calcState.display = String(item.result);
+  calcState.waitingForNext = false;
+  calcState.justEvaluated = true;
+  renderFloatingCalculator();
+};
+
+function handleCalcAction(action, val = "") {
+  if (calcState.display === "Error" && action !== "clear") {
+    calcState.display = "0";
+    calcState.prevVal = null;
+    calcState.pendingOp = null;
+    calcState.exprText = "";
+  }
+
+  if (action === "digit") {
+    const d = String(val);
+    if (calcState.waitingForNext || calcState.justEvaluated) {
+      calcState.display = d;
+      calcState.waitingForNext = false;
+      calcState.justEvaluated = false;
+    } else {
+      if (calcState.display === "0") calcState.display = d;
+      else if (calcState.display === "-0") calcState.display = "-" + d;
+      else if (calcState.display.length < 16) calcState.display += d;
+    }
+  } else if (action === "doublezero") {
+    if (calcState.waitingForNext || calcState.justEvaluated) {
+      calcState.display = "0";
+      calcState.waitingForNext = false;
+      calcState.justEvaluated = false;
+    } else if (calcState.display !== "0" && calcState.display.length < 15) {
+      calcState.display += "00";
+    }
+  } else if (action === "decimal") {
+    if (calcState.waitingForNext || calcState.justEvaluated) {
+      calcState.display = "0.";
+      calcState.waitingForNext = false;
+      calcState.justEvaluated = false;
+    } else if (!calcState.display.includes(".")) {
+      calcState.display += ".";
+    }
+  } else if (action === "sign") {
+    if (calcState.display !== "0") {
+      calcState.display = calcState.display.startsWith("-") ? calcState.display.slice(1) : "-" + calcState.display;
+    }
+  } else if (action === "backspace") {
+    if (calcState.waitingForNext || calcState.justEvaluated) return;
+    if (calcState.display.length <= 1 || (calcState.display.length === 2 && calcState.display.startsWith("-"))) {
+      calcState.display = "0";
+    } else {
+      calcState.display = calcState.display.slice(0, -1);
+    }
+  } else if (action === "ce") {
+    calcState.display = "0";
+    calcState.justEvaluated = false;
+  } else if (action === "clear") {
+    calcState.display = "0";
+    calcState.prevVal = null;
+    calcState.pendingOp = null;
+    calcState.waitingForNext = false;
+    calcState.lastRepeatOp = null;
+    calcState.lastRepeatOperand = null;
+    calcState.justEvaluated = false;
+    calcState.exprText = "";
+  } else if (action === "clear-history") {
+    calcState.history = [];
+  } else if (action === "percent") {
+    const cur = Number(calcState.display);
+    if (!isFinite(cur)) return;
+    let res;
+    if (calcState.prevVal != null && (calcState.pendingOp === "+" || calcState.pendingOp === "-")) {
+      res = parseFloat(((calcState.prevVal * cur) / 100).toFixed(10));
+    } else {
+      res = parseFloat((cur / 100).toFixed(10));
+    }
+    calcState.display = String(res);
+    calcState.waitingForNext = false;
+  } else if (action === "op") {
+    const cur = Number(calcState.display);
+    if (!isFinite(cur)) return;
+    if (calcState.pendingOp && !calcState.waitingForNext) {
+      const computed = computeCalcBinary(calcState.prevVal, calcState.pendingOp, cur);
+      if (isNaN(computed)) {
+        calcState.display = "Error";
+        calcState.prevVal = null;
+        calcState.pendingOp = null;
+        calcState.exprText = "";
+        renderFloatingCalculator();
+        return;
+      }
+      calcState.prevVal = computed;
+      calcState.display = String(computed);
+    } else {
+      calcState.prevVal = cur;
+    }
+    calcState.pendingOp = val;
+    calcState.waitingForNext = true;
+    calcState.justEvaluated = false;
+    calcState.exprText = `${formatCalcDisplayNumber(calcState.prevVal)} ${formatCalcOpSymbol(val)}`;
+  } else if (action === "equals") {
+    const cur = Number(calcState.display);
+    if (!isFinite(cur)) return;
+    let left, op, right;
+    if (calcState.pendingOp) {
+      left = calcState.prevVal;
+      op = calcState.pendingOp;
+      right = cur;
+      calcState.lastRepeatOp = op;
+      calcState.lastRepeatOperand = right;
+      calcState.pendingOp = null;
+    } else if (calcState.justEvaluated && calcState.lastRepeatOp) {
+      left = cur;
+      op = calcState.lastRepeatOp;
+      right = calcState.lastRepeatOperand;
+    } else {
+      return;
+    }
+
+    const result = computeCalcBinary(left, op, right);
+    if (isNaN(result)) {
+      calcState.display = "Error";
+      calcState.prevVal = null;
+      calcState.exprText = "";
+    } else {
+      const exprStr = `${formatCalcDisplayNumber(left)} ${formatCalcOpSymbol(op)} ${formatCalcDisplayNumber(right)}`;
+      calcState.exprText = `${exprStr} =`;
+      calcState.display = String(result);
+      calcState.prevVal = result;
+      calcState.waitingForNext = false;
+      calcState.justEvaluated = true;
+      calcState.history.unshift({ expr: exprStr, result: String(result) });
+      if (calcState.history.length > 6) calcState.history.pop();
+    }
+  }
+
+  renderFloatingCalculator();
+}
+window.handleCalcAction = handleCalcAction;
+
+function clampCalculatorPosition(left, top, winEl) {
+  const vw = typeof window.innerWidth === "number" && window.innerWidth > 0 ? window.innerWidth : 1280;
+  const vh = typeof window.innerHeight === "number" && window.innerHeight > 0 ? window.innerHeight : 720;
+  const w = (winEl && winEl.offsetWidth) ? winEl.offsetWidth : 298;
+  const maxLeft = Math.max(8, vw - w - 8);
+  const maxTop = Math.max(8, vh - 80);
+  return {
+    left: Math.min(Math.max(8, Math.round(left)), maxLeft),
+    top: Math.min(Math.max(8, Math.round(top)), maxTop)
+  };
+}
+
+function applySavedCalculatorPosition(winEl) {
+  if (!winEl) return;
+  try {
+    const raw = localStorage.getItem("craftflow_calc_pos_v1");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.left === "number" && typeof parsed.top === "number") {
+        const clamped = clampCalculatorPosition(parsed.left, parsed.top, winEl);
+        winEl.style.left = `${clamped.left}px`;
+        winEl.style.top = `${clamped.top}px`;
+        winEl.style.right = "auto";
+        return;
+      }
+    }
+  } catch (e) { }
+  winEl.style.left = "";
+  winEl.style.top = "74px";
+  winEl.style.right = "22px";
+}
+
+function resetCalculatorPosition() {
+  try { localStorage.removeItem("craftflow_calc_pos_v1"); } catch (e) { }
+  const winEl = document.getElementById("floating-calculator-window");
+  if (winEl) {
+    winEl.style.left = "";
+    winEl.style.top = "74px";
+    winEl.style.right = "22px";
+  }
+}
+
+function toggleFloatingCalculator(forceOpen = null) {
+  const winEl = document.getElementById("floating-calculator-window");
+  const headerBtn = document.getElementById("btn-toggle-calculator");
+  if (!winEl) return false;
+
+  const authOverlay = document.getElementById("auth-screen-overlay");
+  const isAuthOpen = authOverlay && (
+    typeof getComputedStyle === "function"
+      ? getComputedStyle(authOverlay).display !== "none"
+      : (authOverlay.style.display === "flex" || authOverlay.style.display === "block")
+  );
+  if (isAuthOpen && forceOpen !== false) return false;
+
+  const nextState = (forceOpen === null) ? !calcState.isOpen : Boolean(forceOpen);
+  calcState.isOpen = nextState;
+
+  if (nextState) {
+    winEl.style.display = "block";
+    winEl.setAttribute("aria-hidden", "false");
+    applySavedCalculatorPosition(winEl);
+    renderFloatingCalculator();
+    if (headerBtn) {
+      headerBtn.classList.add("active");
+      headerBtn.setAttribute("aria-expanded", "true");
+    }
+    setTimeout(() => { try { winEl.focus(); } catch (e) { } }, 20);
+  } else {
+    winEl.style.display = "none";
+    winEl.setAttribute("aria-hidden", "true");
+    if (headerBtn) {
+      headerBtn.classList.remove("active");
+      headerBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+  return calcState.isOpen;
+}
+window.toggleFloatingCalculator = toggleFloatingCalculator;
+
+function initFloatingCalculator() {
+  const winEl = document.getElementById("floating-calculator-window");
+  const headerBtn = document.getElementById("btn-toggle-calculator");
+  const dragHandle = document.getElementById("calc-drag-handle");
+
+  if (headerBtn) {
+    headerBtn.addEventListener("click", () => toggleFloatingCalculator());
+  }
+  document.getElementById("btn-calc-close")?.addEventListener("click", () => toggleFloatingCalculator(false));
+  document.getElementById("btn-calc-reset-pos")?.addEventListener("click", resetCalculatorPosition);
+
+  document.getElementById("btn-calc-copy")?.addEventListener("click", () => {
+    const raw = calcState.display === "Error" ? "0" : calcState.display;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(raw).then(() => {
+        showToast(`📋 Copied ${formatCalcDisplayNumber(raw)} to clipboard`, "success");
+      }).catch(() => {});
+    }
+  });
+
+  // Keypad & util buttons via delegation
+  const handleBtnClick = (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-calc-action]") : null;
+    if (!btn) return;
+    handleCalcAction(btn.dataset.calcAction, btn.dataset.calcVal || "");
+    try { winEl?.focus(); } catch (err) { }
+  };
+  document.getElementById("calc-keypad-grid")?.addEventListener("click", handleBtnClick);
+  winEl?.querySelector(".calc-util-row")?.addEventListener("click", handleBtnClick);
+
+  // Drag-to-move window mechanics (Mouse + Touch)
+  if (dragHandle && winEl) {
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    const getPoint = (evt) => (evt.touches && evt.touches[0]) ? evt.touches[0] : evt;
+
+    const startDrag = (evt) => {
+      if (evt.target && evt.target.closest && evt.target.closest("button")) return;
+      const pt = getPoint(evt);
+      const rect = winEl.getBoundingClientRect();
+      dragging = true;
+      offsetX = pt.clientX - rect.left;
+      offsetY = pt.clientY - rect.top;
+      winEl.classList.add("is-dragging");
+      winEl.style.left = `${rect.left}px`;
+      winEl.style.top = `${rect.top}px`;
+      winEl.style.right = "auto";
+      if (evt.cancelable) evt.preventDefault();
+    };
+
+    const moveDrag = (evt) => {
+      if (!dragging) return;
+      const pt = getPoint(evt);
+      const clamped = clampCalculatorPosition(pt.clientX - offsetX, pt.clientY - offsetY, winEl);
+      winEl.style.left = `${clamped.left}px`;
+      winEl.style.top = `${clamped.top}px`;
+    };
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      winEl.classList.remove("is-dragging");
+      const left = parseFloat(winEl.style.left);
+      const top = parseFloat(winEl.style.top);
+      if (!isNaN(left) && !isNaN(top)) {
+        try { localStorage.setItem("craftflow_calc_pos_v1", JSON.stringify({ left, top })); } catch (e) { }
+      }
+    };
+
+    dragHandle.addEventListener("mousedown", startDrag);
+    dragHandle.addEventListener("touchstart", startDrag, { passive: false });
+    window.addEventListener("mousemove", moveDrag);
+    window.addEventListener("touchmove", moveDrag, { passive: false });
+    window.addEventListener("mouseup", endDrag);
+    window.addEventListener("touchend", endDrag);
+  }
+
+  // Ctrl+Q global toggle + Keyboard calculator entry when Calculator is open and user isn't typing in an app form field
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key || "").toLowerCase() === "q") {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleFloatingCalculator();
+      return;
+    }
+
+    if (!calcState.isOpen) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const active = document.activeElement;
+    const tag = active ? active.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (active && active.isContentEditable)) {
+      return;
+    }
+
+    const k = e.key;
+    if (/^[0-9]$/.test(k)) {
+      e.preventDefault();
+      handleCalcAction("digit", k);
+    } else if (k === ".") {
+      e.preventDefault();
+      handleCalcAction("decimal");
+    } else if (k === "+" || k === "-" || k === "*" || k === "/") {
+      e.preventDefault();
+      handleCalcAction("op", k);
+    } else if (k === "%") {
+      e.preventDefault();
+      handleCalcAction("percent");
+    } else if (k === "Enter" || k === "=") {
+      e.preventDefault();
+      handleCalcAction("equals");
+    } else if (k === "Backspace") {
+      e.preventDefault();
+      handleCalcAction("backspace");
+    } else if (k === "Delete") {
+      e.preventDefault();
+      handleCalcAction("clear");
+    } else if (k === "Escape") {
+      const calcFocused = Boolean(winEl && (active === winEl || (typeof winEl.contains === "function" && winEl.contains(active))));
+      const hasOpenModal = Boolean(document.querySelector && document.querySelector(".modal-backdrop.open"));
+      if (calcFocused || !hasOpenModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleCalcAction("clear");
+      }
+    }
+  }, true);
+}
+window.initFloatingCalculator = initFloatingCalculator;
 
 function pushTrashDeleteHistory(label, initialTrashItem, reDeleteFn) {
   let currentTrashId = initialTrashItem && initialTrashItem.id ? initialTrashItem.id : null;

@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=94">
+  <link rel="stylesheet" href="style.css?v=97">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -183,6 +183,23 @@
             <span class="undo-redo-label">Redo</span>
           </button>
         </div>
+
+        <!-- Floating Calculator Icon Button (Ctrl+Q) -->
+        <button class="btn btn-secondary btn-calc-header" id="btn-toggle-calculator" type="button" title="Open / Close Calculator (Ctrl+Q)" aria-expanded="false" aria-controls="floating-calculator-window">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; display: block;">
+            <rect x="4" y="2" width="16" height="20" rx="2"></rect>
+            <line x1="8" y1="6" x2="16" y2="6"></line>
+            <line x1="8" y1="10" x2="8.01" y2="10"></line>
+            <line x1="12" y1="10" x2="12.01" y2="10"></line>
+            <line x1="16" y1="10" x2="16.01" y2="10"></line>
+            <line x1="8" y1="14" x2="8.01" y2="14"></line>
+            <line x1="12" y1="14" x2="12.01" y2="14"></line>
+            <line x1="16" y1="14" x2="16.01" y2="14"></line>
+            <line x1="8" y1="18" x2="8.01" y2="18"></line>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
+            <line x1="16" y1="18" x2="16.01" y2="18"></line>
+          </svg>
+        </button>
 
         <!-- Neon Cloud Pill -->
         <div class="neon-status-pill" id="neon-quick-status" title="Neon PostgreSQL Cloud Sync">
@@ -6444,17 +6461,72 @@
   <!-- Isolated Dedicated DOM Root for Clean window.print() Output -->
   <div id="print-studio-paper-root" class="print-studio-paper-root" style="display: none;"></div>
 
+  <!-- Draggable Floating Calculator Window (Ctrl+Q) -->
+  <div id="floating-calculator-window" class="floating-calc-window" role="dialog" aria-label="Production Calculator" aria-hidden="true" tabindex="-1" style="display: none;">
+    <div id="calc-drag-handle" class="floating-calc-header" title="Drag to move calculator anywhere">
+      <div class="floating-calc-title">
+        <span>🧮 Calculator</span>
+        <span class="calc-shortcut-pill">Ctrl+Q</span>
+      </div>
+      <div class="floating-calc-win-actions">
+        <button type="button" id="btn-calc-copy" class="calc-win-btn" title="Copy current value">📋</button>
+        <button type="button" id="btn-calc-reset-pos" class="calc-win-btn" title="Reset window position">⌖</button>
+        <button type="button" id="btn-calc-close" class="calc-win-btn close" title="Close (Ctrl+Q)">✕</button>
+      </div>
+    </div>
+
+    <div id="calc-history-strip" class="calc-history-strip" title="Click any past answer to reuse"></div>
+
+    <div class="floating-calc-display">
+      <div id="calc-expr-display" class="calc-expr">&nbsp;</div>
+      <div id="calc-main-display" class="calc-main">0</div>
+    </div>
+
+    <div class="calc-util-row">
+      <button type="button" class="calc-util-btn" data-calc-action="doublezero">00</button>
+      <button type="button" class="calc-util-btn" data-calc-action="sign">±</button>
+      <button type="button" class="calc-util-btn" data-calc-action="clear-history">Clear Hist</button>
+    </div>
+
+    <div class="calc-keypad-grid" id="calc-keypad-grid">
+      <button type="button" class="calc-btn func" data-calc-action="clear">C</button>
+      <button type="button" class="calc-btn func" data-calc-action="ce">CE</button>
+      <button type="button" class="calc-btn func" data-calc-action="backspace">⌫</button>
+      <button type="button" class="calc-btn op" data-calc-action="op" data-calc-val="/">÷</button>
+
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="7">7</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="8">8</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="9">9</button>
+      <button type="button" class="calc-btn op" data-calc-action="op" data-calc-val="*">×</button>
+
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="4">4</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="5">5</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="6">6</button>
+      <button type="button" class="calc-btn op" data-calc-action="op" data-calc-val="-">−</button>
+
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="1">1</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="2">2</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="3">3</button>
+      <button type="button" class="calc-btn op" data-calc-action="op" data-calc-val="+">+</button>
+
+      <button type="button" class="calc-btn func" data-calc-action="percent">%</button>
+      <button type="button" class="calc-btn" data-calc-action="digit" data-calc-val="0">0</button>
+      <button type="button" class="calc-btn" data-calc-action="decimal">.</button>
+      <button type="button" class="calc-btn eq" data-calc-action="equals">=</button>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=94"></script>
-  <script src="db.js?v=94"></script>
-  <script src="app.js?v=94"></script>
+  <script src="data.js?v=97"></script>
+  <script src="db.js?v=97"></script>
+  <script src="app.js?v=97"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=94').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=97').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
