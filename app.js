@@ -1370,7 +1370,7 @@ function renderWorkDistributionSearchPreview(query, containerId = "master-search
   if (!container) return;
 
   const rawQuery = (query || "").trim();
-  if (!rawQuery || rawQuery.length < 2) {
+  if (!rawQuery || rawQuery.length < 2 || parseMultiStyleQuery(rawQuery).isMulti) {
     container.style.display = "none";
     container.innerHTML = "";
     return;
@@ -1536,22 +1536,46 @@ function tokenMatchesField(haystack, tok, useStrictCodeBoundary = false) {
   return h.includes(tok);
 }
 
-function matchesMultiStyleSearch(rawQuery, fields = []) {
+function isStyleCodeQueryToken(tok) {
+  const s = String(tok || "").trim();
+  if (!s) return false;
+  return /^[a-z0-9]+-[a-z0-9-]+$/i.test(s) && /[a-z]/i.test(s) && /\d{2,}/.test(s);
+}
+
+function isShortStyleNumberToken(tok) {
+  return /^\d{2,4}$/.test(String(tok || "").trim());
+}
+
+function matchesMultiStyleSearch(rawQuery, fields = [], options = {}) {
   const parsed = parseMultiStyleQuery(rawQuery);
   if (!parsed.rawLower || parsed.tokens.length === 0) return true;
+  const hasStyleCode = options.hasStyleCode !== false;
   const normalizedFields = (Array.isArray(fields) ? fields : [fields])
     .map(f => String(f == null ? "" : f).toLowerCase());
+  const styleCodeField = hasStyleCode ? (normalizedFields[0] || "") : "";
 
   if (!parsed.isMulti) {
+    if (hasStyleCode && isStyleCodeQueryToken(parsed.rawLower)) {
+      return styleCodeField.includes(parsed.rawLower);
+    }
     return normalizedFields.some(h => h.includes(parsed.rawLower));
   }
-  if (parsed.matchPhraseFirst && normalizedFields.some(h => h.includes(parsed.rawLower))) {
+
+  const useStrictBoundary = parsed.tokens.length >= 2;
+  if (
+    parsed.matchPhraseFirst &&
+    !parsed.tokens.every(t => isStyleCodeQueryToken(t) || isShortStyleNumberToken(t)) &&
+    normalizedFields.some(h => h.includes(parsed.rawLower))
+  ) {
     return true;
   }
-  const useStrictBoundary = parsed.tokens.length >= 2;
-  return parsed.tokens.some(tok =>
-    normalizedFields.some(h => tokenMatchesField(h, tok, useStrictBoundary))
-  );
+
+  return parsed.tokens.some(tok => {
+    if (hasStyleCode && (isStyleCodeQueryToken(tok) || isShortStyleNumberToken(tok))) {
+      return tokenMatchesField(styleCodeField, tok, useStrictBoundary || isStyleCodeQueryToken(tok));
+    }
+    return normalizedFields.some(h => tokenMatchesField(h, tok, useStrictBoundary));
+  });
 }
 
 function resolveLogContractor(item) {
@@ -1866,6 +1890,13 @@ function openMultiStyleFilterModal(tableKey = "master", sourceMode = "table") {
   if (selOnlyChk) selOnlyChk.checked = false;
 
   syncMultiStyleSelectionFromPasteBox();
+  if (_activeMultiStyleSelected.size > 0) {
+    _activeMultiStyleCatalog.sort((a, b) => {
+      const aSel = _activeMultiStyleSelected.has(a.style_code) ? 0 : 1;
+      const bSel = _activeMultiStyleSelected.has(b.style_code) ? 0 : 1;
+      return aSel - bSel;
+    });
+  }
   renderMultiStylePickerChecklist();
   openModal("modal-multi-style-filter");
   setTimeout(() => { document.getElementById("multi-style-picker-search")?.focus(); }, 60);
@@ -15739,7 +15770,7 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     const list = window.db?.getAllContractorsWagesSummary
       ? window.db.getAllContractorsWagesSummary(period).filter(r =>
-          matchesMultiStyleSearch(searchQuery, [r.contractor_name])
+          matchesMultiStyleSearch(searchQuery, [r.contractor_name], { hasStyleCode: false })
         )
       : [];
     rows = list.map((c, i) => ({
@@ -15782,7 +15813,7 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     const list = window.db?.getContractorAdvances
       ? window.db.getContractorAdvances(period).filter(a =>
-          matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date])
+          matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date], { hasStyleCode: false })
         )
       : [];
     rows = list.map((a, i) => ({
@@ -19312,7 +19343,7 @@ function renderContractorWagesView() {
   // VIEW 1: ALL CONTRACTORS MASTER SUMMARY SHEET
   if (_wagesActiveSubTab === "all") {
     const allContRows = window.db.getAllContractorsWagesSummary(period).filter(r =>
-      matchesMultiStyleSearch(searchQuery, [r.contractor_name])
+      matchesMultiStyleSearch(searchQuery, [r.contractor_name], { hasStyleCode: false })
     );
 
     const masterContHdr = summary.isMixedPct ? "CONT COMM" : `CONT ${contPctLabel} COMM`;
@@ -19490,7 +19521,7 @@ function renderContractorWagesView() {
   // VIEW 3: ADVANCE PAY / RETURN TO HEAD LEDGER
   if (_wagesActiveSubTab === "advances") {
     const filteredAdvs = advRowsPeriod.filter(a =>
-      matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date])
+      matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date], { hasStyleCode: false })
     );
 
     thead.innerHTML = `
