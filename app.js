@@ -69,6 +69,8 @@ function initApp() {
       switchTab(targetInitialTab);
       applyUserPermissions(currentUser);
       renderAll();
+      try { if (typeof initMultiStyleFilterController === "function") initMultiStyleFilterController(); } catch (e) { }
+      try { if (typeof initWhatsAppTableController === "function") initWhatsAppTableController(); } catch (e) { }
       try { if (typeof updateUndoRedoButtonsUI === "function") updateUndoRedoButtonsUI(); } catch (e) { }
       checkNeonStatus();
       startLiveNeonConnection();
@@ -1482,9 +1484,552 @@ function renderWorkDistributionSearchPreview(query, containerId = "master-search
 }
 
 // -------------------------------------------------------------
+// GLOBAL MULTI-STYLE FILTER ENGINE & SHARED SEARCH MATCHER
+// -------------------------------------------------------------
+function escapeMultiStyleRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeMultiStyleInputString(raw) {
+  return String(raw || "")
+    .replace(/[\r\n\t;|]+/g, ", ")
+    .replace(/\s*,\s*/g, ", ")
+    .replace(/^(,\s*)+|(,\s*)+$/g, "");
+}
+
+function parseMultiStyleQuery(rawQuery) {
+  const raw = String(rawQuery || "").trim();
+  const rawLower = raw.toLowerCase();
+  if (!rawLower) return { tokens: [], isMulti: false, rawLower: "", matchPhraseFirst: false };
+
+  const hasDelimiter = /[,;\n\r|\t]/.test(rawLower);
+  if (hasDelimiter) {
+    const seen = new Set();
+    rawLower.split(/[,;\n\r|\t]+/).forEach(part => {
+      const t = part.trim();
+      if (t) seen.add(t);
+    });
+    const tokens = Array.from(seen);
+    return { tokens, isMulti: tokens.length > 0, rawLower, matchPhraseFirst: false };
+  }
+
+  const wsTokens = rawLower.split(/\s+/).filter(Boolean);
+  if (
+    wsTokens.length >= 2 &&
+    wsTokens.every(t => /^[a-z0-9][a-z0-9\-_/]*$/i.test(t) && (/\d/.test(t) || /-/.test(t)))
+  ) {
+    return { tokens: Array.from(new Set(wsTokens)), isMulti: true, rawLower, matchPhraseFirst: true };
+  }
+
+  return { tokens: [rawLower], isMulti: false, rawLower, matchPhraseFirst: false };
+}
+
+function tokenMatchesField(haystack, tok, useStrictCodeBoundary = false) {
+  if (!tok) return true;
+  const h = String(haystack || "").toLowerCase();
+  if (!h) return false;
+  if (h === tok) return true;
+  if (useStrictCodeBoundary && /^[a-z0-9]+-[a-z0-9-]+$/i.test(tok) && /\d$/.test(tok)) {
+    const rx = new RegExp(`(^|[^a-z0-9])${escapeMultiStyleRegex(tok)}(?=$|[^a-z0-9])`, "i");
+    return rx.test(h);
+  }
+  return h.includes(tok);
+}
+
+function matchesMultiStyleSearch(rawQuery, fields = []) {
+  const parsed = parseMultiStyleQuery(rawQuery);
+  if (!parsed.rawLower || parsed.tokens.length === 0) return true;
+  const normalizedFields = (Array.isArray(fields) ? fields : [fields])
+    .map(f => String(f == null ? "" : f).toLowerCase());
+
+  if (!parsed.isMulti) {
+    return normalizedFields.some(h => h.includes(parsed.rawLower));
+  }
+  if (parsed.matchPhraseFirst && normalizedFields.some(h => h.includes(parsed.rawLower))) {
+    return true;
+  }
+  const useStrictBoundary = parsed.tokens.length >= 2;
+  return parsed.tokens.some(tok =>
+    normalizedFields.some(h => tokenMatchesField(h, tok, useStrictBoundary))
+  );
+}
+
+function resolveLogContractor(item) {
+  const direct = (item?.contractor_name || "").trim();
+  if (direct && direct !== "-") return direct;
+  const dist = (window.db && typeof window.db.getContractorForStyle === "function")
+    ? window.db.getContractorForStyle(item?.style_code, item?.category)
+    : null;
+  return (dist && dist.contractor_name) ? dist.contractor_name.trim() : "";
+}
+
+function collectUniqueStylesForPicker(items, extractFn) {
+  const map = new Map();
+  (items || []).forEach(raw => {
+    const info = extractFn(raw);
+    const code = String(info?.style_code || "").trim().toUpperCase();
+    if (!code) return;
+    if (!map.has(code)) {
+      map.set(code, {
+        style_code: code,
+        categories: new Set(),
+        contractors: new Set(),
+        qty: 0
+      });
+    }
+    const entry = map.get(code);
+    if (info.category && info.category !== "-") entry.categories.add(String(info.category).toUpperCase());
+    if (info.contractor && info.contractor !== "-" && info.contractor.toLowerCase() !== "unassigned") {
+      entry.contractors.add(info.contractor);
+    }
+    entry.qty += Number(info.qty) || 0;
+  });
+
+  return Array.from(map.values()).map(entry => ({
+    style_code: entry.style_code,
+    categoryText: Array.from(entry.categories).join(", ") || "STYLE",
+    contractorText: Array.from(entry.contractors).join(", "),
+    qty: entry.qty
+  }));
+}
+
+const MULTI_STYLE_TABLE_CONFIGS = {
+  master: {
+    title: "Master Inventory — Multi-Style Filter",
+    inputId: "master-search-input",
+    waSheet: "master",
+    render: () => { if (typeof renderMasterInventory === "function") renderMasterInventory(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getMasterInventory?.() || [], m => ({
+      style_code: m.style_code,
+      category: m.category,
+      contractor: resolveLogContractor(m),
+      qty: m.cut_qty
+    }))
+  },
+  receiving: {
+    title: "Receiving Log — Multi-Style Filter",
+    inputId: "rec-search-input",
+    waSheet: "receiving",
+    render: () => { if (typeof renderReceivingLog === "function") renderReceivingLog(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getReceivingLogs?.() || [], r => ({
+      style_code: r.style_code,
+      category: r.category,
+      contractor: resolveLogContractor(r),
+      qty: r.received_qty
+    }))
+  },
+  dispatch: {
+    title: "Dispatch Log — Multi-Style Filter",
+    inputId: "dis-search-input",
+    waSheet: "dispatch",
+    render: () => { if (typeof renderDispatchLog === "function") renderDispatchLog(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getDispatchLogs?.() || [], d => ({
+      style_code: d.style_code,
+      category: d.category,
+      contractor: resolveLogContractor(d),
+      qty: d.dispatch_qty
+    }))
+  },
+  designer: {
+    title: "Designer Pcs — Multi-Style Filter",
+    inputId: "ds-search-input",
+    waSheet: "designer",
+    render: () => { if (typeof renderDesignerSamples === "function") renderDesignerSamples(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getDesignerSamples?.() || [], s => ({
+      style_code: s.style_code,
+      category: s.item_type,
+      contractor: s.challan_no ? `Challan #${s.challan_no}` : "",
+      qty: s.qty
+    }))
+  },
+  daily: {
+    title: "Daily Sheet — Multi-Style Filter",
+    inputId: "daily-search-input",
+    waSheet: "daily",
+    render: () => { if (typeof renderFinalStyleSheet === "function") renderFinalStyleSheet(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getFinalStyles?.() || [], f => ({
+      style_code: f.style_code,
+      category: f.category,
+      contractor: resolveLogContractor(f),
+      qty: f.cut_qty
+    }))
+  },
+  distribution: {
+    title: "Work Distribution — Multi-Style Filter",
+    inputId: "search-dist-input",
+    waSheet: "distribution",
+    render: () => { if (typeof renderWorkDistribution === "function") renderWorkDistribution(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getWorkDistribution?.() || [], w => ({
+      style_code: w.style_code,
+      category: w.item,
+      contractor: w.contractor_name,
+      qty: w.pcs_qty
+    }))
+  },
+  pending_styles: {
+    title: "Pending Styles — Multi-Style Filter",
+    inputId: "ps-search-input",
+    waSheet: "pending_styles",
+    render: () => { if (typeof renderPendingStylesView === "function") renderPendingStylesView(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getPendingStylesPipeline?.() || [], p => ({
+      style_code: p.style_code,
+      category: p.category,
+      contractor: p.contractor_name,
+      qty: p.expected_qty
+    }))
+  },
+  payment: {
+    title: "Payment Sheet — Multi-Style Filter",
+    inputId: "payment-search-input",
+    waSheet: "payment",
+    render: () => { if (typeof renderPaymentSheet === "function") renderPaymentSheet(); },
+    getStyles: () => collectUniqueStylesForPicker(window.db?.getPaymentSheets?.() || [], p => ({
+      style_code: p.style_code,
+      category: p.working || p.category,
+      contractor: p.contractor_name,
+      qty: p.prod_pcs_qty || p.cut_qty
+    }))
+  },
+  wages: {
+    title: "Wages & Split — Multi-Style Filter",
+    inputId: "wages-search-input",
+    waSheet: "wages",
+    render: () => { if (typeof renderContractorWagesView === "function") renderContractorWagesView(); },
+    getStyles: () => {
+      const period = (typeof getActiveWagesPeriod === "function") ? getActiveWagesPeriod() : "";
+      const splits = window.db?.getContractorPaySplits?.(period, "all") || [];
+      const joints = (typeof getJointPaymentEntriesForPeriod === "function") ? getJointPaymentEntriesForPeriod(period) : [];
+      return collectUniqueStylesForPicker([...splits, ...joints], w => ({
+        style_code: w.style_code,
+        category: w.category,
+        contractor: w.contractor_name || w.raw_contractor,
+        qty: w.pcs_qty || w.prod_pcs_qty
+      }));
+    }
+  }
+};
+
+let _multiStyleControllerInit = false;
+let _activeMultiStyleTableKey = "master";
+let _activeMultiStyleSourceMode = "table"; // "table" | "whatsapp"
+let _activeMultiStyleSelected = new Set();
+let _activeMultiStyleCatalog = [];
+
+function updateMultiStyleButtonBadges() {
+  document.querySelectorAll(".btn-multi-style-trigger").forEach(btn => {
+    const inputId = btn.getAttribute("data-input");
+    const val = inputId ? (document.getElementById(inputId)?.value || "") : "";
+    const parsed = parseMultiStyleQuery(val);
+    const count = parsed.isMulti ? parsed.tokens.length : 0;
+    btn.classList.toggle("has-multi-active", count > 0);
+    if (count > 0) {
+      btn.innerHTML = `<span>🎯</span> <span>Multi-Style</span> <span class="multi-style-count-pill">${count}</span>`;
+    } else {
+      btn.innerHTML = `<span>🎯</span> <span>Multi-Style</span>`;
+    }
+  });
+  const dailyClear = document.getElementById("btn-clear-daily-filter");
+  if (dailyClear) {
+    const hasDailyQuery = Boolean((document.getElementById("daily-search-input")?.value || "").trim());
+    dailyClear.style.display = hasDailyQuery ? "inline-flex" : "none";
+  }
+}
+
+function renderMultiStylePickerChecklist() {
+  const container = document.getElementById("multi-style-checklist");
+  const searchInp = document.getElementById("multi-style-picker-search");
+  const selectedOnlyChk = document.getElementById("multi-style-selected-only");
+  const countBadge = document.getElementById("multi-style-selected-count");
+  if (!container) return;
+
+  if (countBadge) {
+    countBadge.textContent = `${_activeMultiStyleSelected.size} selected`;
+  }
+
+  const filterText = (searchInp?.value || "").trim().toLowerCase();
+  const onlySelected = Boolean(selectedOnlyChk?.checked);
+
+  const visibleItems = _activeMultiStyleCatalog.filter(item => {
+    const isSel = _activeMultiStyleSelected.has(item.style_code);
+    if (onlySelected && !isSel) return false;
+    if (!filterText) return true;
+    return (
+      item.style_code.toLowerCase().includes(filterText) ||
+      item.categoryText.toLowerCase().includes(filterText) ||
+      item.contractorText.toLowerCase().includes(filterText)
+    );
+  });
+
+  if (visibleItems.length === 0) {
+    container.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 1.5rem; color: var(--text-muted); font-size: 0.84rem;">Koi style list se match nahi hua. Upar box mein directly paste ya type karein.</div>`;
+    return;
+  }
+
+  container.innerHTML = visibleItems.map(item => {
+    const checked = _activeMultiStyleSelected.has(item.style_code);
+    const subParts = [item.categoryText, item.contractorText, item.qty ? `${item.qty.toLocaleString()} pcs` : ""].filter(Boolean);
+    return `
+      <label class="multi-style-option-card ${checked ? "checked" : ""}" data-style="${escapeHtml(item.style_code)}">
+        <input type="checkbox" value="${escapeHtml(item.style_code)}" ${checked ? "checked" : ""}>
+        <span class="multi-style-option-meta">
+          <span class="multi-style-option-code">${escapeHtml(item.style_code)}</span>
+          <span class="multi-style-option-sub" title="${escapeHtml(subParts.join(" • "))}">${escapeHtml(subParts.join(" • "))}</span>
+        </span>
+      </label>
+    `;
+  }).join("");
+}
+
+function syncMultiStylePasteBoxFromSelection() {
+  const pasteBox = document.getElementById("multi-style-paste-input");
+  if (!pasteBox) return;
+  const knownUpper = new Set(_activeMultiStyleCatalog.map(s => s.style_code.toUpperCase()));
+  const extraTokens = [];
+  parseMultiStyleQuery(pasteBox.value).tokens.forEach(tok => {
+    const up = tok.toUpperCase();
+    if (!knownUpper.has(up) && !_activeMultiStyleSelected.has(up)) {
+      extraTokens.push(up);
+    }
+  });
+  const combined = [...Array.from(_activeMultiStyleSelected), ...extraTokens];
+  pasteBox.value = combined.join(", ");
+  const countBadge = document.getElementById("multi-style-selected-count");
+  if (countBadge) countBadge.textContent = `${combined.length} selected`;
+}
+
+function syncMultiStyleSelectionFromPasteBox() {
+  const pasteBox = document.getElementById("multi-style-paste-input");
+  if (!pasteBox) return;
+  const parsed = parseMultiStyleQuery(pasteBox.value);
+  const tokensUpper = new Set(parsed.tokens.map(t => t.toUpperCase()));
+  _activeMultiStyleSelected = new Set();
+  _activeMultiStyleCatalog.forEach(item => {
+    if (tokensUpper.has(item.style_code.toUpperCase())) {
+      _activeMultiStyleSelected.add(item.style_code.toUpperCase());
+    }
+  });
+  renderMultiStylePickerChecklist();
+  const countBadge = document.getElementById("multi-style-selected-count");
+  if (countBadge) countBadge.textContent = `${Math.max(tokensUpper.size, _activeMultiStyleSelected.size)} selected`;
+}
+
+function applyMultiStyleSelectionToTarget(andOpenWhatsApp = false) {
+  const cfg = MULTI_STYLE_TABLE_CONFIGS[_activeMultiStyleTableKey];
+  if (!cfg) return;
+  const pasteBox = document.getElementById("multi-style-paste-input");
+  const normalizedQuery = normalizeMultiStyleInputString(pasteBox?.value || Array.from(_activeMultiStyleSelected).join(", "));
+
+  const targetInput = document.getElementById(cfg.inputId);
+  if (targetInput) {
+    targetInput.value = normalizedQuery;
+  }
+
+  if (_activeMultiStyleSourceMode === "whatsapp") {
+    const waInp = document.getElementById("whatsapp-multistyle-input");
+    if (waInp) waInp.value = normalizedQuery;
+  }
+
+  cfg.render();
+  updateMultiStyleButtonBadges();
+  closeModal("modal-multi-style-filter");
+
+  if (andOpenWhatsApp) {
+    openWhatsAppTableImageModal(cfg.waSheet || "master", { presetStyleQuery: normalizedQuery });
+  } else if (_activeMultiStyleSourceMode === "whatsapp" && typeof renderWhatsAppTableImage === "function") {
+    renderWhatsAppTableImage();
+  } else {
+    const tokCount = parseMultiStyleQuery(normalizedQuery).tokens.length;
+    showToast(tokCount > 0 ? `🎯 ${tokCount} style filter apply ho gaya!` : "Style filter clear ho gaya.", tokCount > 0 ? "success" : "info");
+  }
+}
+
+function openMultiStyleFilterModal(tableKey = "master", sourceMode = "table") {
+  initMultiStyleFilterController();
+  if (!MULTI_STYLE_TABLE_CONFIGS[tableKey]) tableKey = "master";
+  _activeMultiStyleTableKey = tableKey;
+  _activeMultiStyleSourceMode = sourceMode;
+
+  const cfg = MULTI_STYLE_TABLE_CONFIGS[tableKey];
+  const titleEl = document.getElementById("multi-style-modal-title");
+  if (titleEl) titleEl.textContent = `🎯 ${cfg.title}`;
+
+  _activeMultiStyleCatalog = cfg.getStyles();
+  const currentVal = sourceMode === "whatsapp"
+    ? (document.getElementById("whatsapp-multistyle-input")?.value || document.getElementById(cfg.inputId)?.value || "")
+    : (document.getElementById(cfg.inputId)?.value || "");
+
+  const pasteBox = document.getElementById("multi-style-paste-input");
+  const searchInp = document.getElementById("multi-style-picker-search");
+  const selOnlyChk = document.getElementById("multi-style-selected-only");
+  if (pasteBox) pasteBox.value = normalizeMultiStyleInputString(currentVal);
+  if (searchInp) searchInp.value = "";
+  if (selOnlyChk) selOnlyChk.checked = false;
+
+  syncMultiStyleSelectionFromPasteBox();
+  renderMultiStylePickerChecklist();
+  openModal("modal-multi-style-filter");
+  setTimeout(() => { document.getElementById("multi-style-picker-search")?.focus(); }, 60);
+}
+window.openMultiStyleFilterModal = openMultiStyleFilterModal;
+
+function initMultiStyleFilterController() {
+  if (_multiStyleControllerInit) return;
+  _multiStyleControllerInit = true;
+
+  // Clicking any Multi-Style button across tabs
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest(".btn-multi-style-trigger");
+    if (trigger) {
+      const tableKey = trigger.getAttribute("data-table") || "master";
+      openMultiStyleFilterModal(tableKey, "table");
+    }
+  });
+
+  // Auto-normalize pasted newlines/tabs to commas inside any table search input
+  document.addEventListener("paste", (e) => {
+    const target = e.target;
+    if (!target || target.tagName !== "INPUT") return;
+    const isTableSearch = Object.values(MULTI_STYLE_TABLE_CONFIGS).some(c => c.inputId === target.id) ||
+      target.id === "whatsapp-multistyle-input";
+    if (!isTableSearch) return;
+    const rawPaste = e.clipboardData?.getData("text") || "";
+    if (/[\r\n\t;]/.test(rawPaste)) {
+      e.preventDefault();
+      const cleaned = normalizeMultiStyleInputString(rawPaste);
+      const start = target.selectionStart != null ? target.selectionStart : target.value.length;
+      const end = target.selectionEnd != null ? target.selectionEnd : target.value.length;
+      const existingPrefix = target.value.slice(0, start).trim();
+      const existingSuffix = target.value.slice(end).trim();
+      const parts = [existingPrefix, cleaned, existingSuffix].filter(Boolean);
+      target.value = parts.join(", ");
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+      updateMultiStyleButtonBadges();
+    }
+  });
+
+  // Keep badges in sync when user types commas/spaces directly
+  document.addEventListener("input", (e) => {
+    const id = e.target?.id;
+    if (id && Object.values(MULTI_STYLE_TABLE_CONFIGS).some(c => c.inputId === id)) {
+      updateMultiStyleButtonBadges();
+    }
+  });
+
+  document.getElementById("multi-style-checklist")?.addEventListener("change", (e) => {
+    const chk = e.target.closest("input[type='checkbox']");
+    if (!chk) return;
+    const code = chk.value.toUpperCase();
+    if (chk.checked) _activeMultiStyleSelected.add(code);
+    else _activeMultiStyleSelected.delete(code);
+    chk.closest(".multi-style-option-card")?.classList.toggle("checked", chk.checked);
+    syncMultiStylePasteBoxFromSelection();
+  });
+
+  document.getElementById("multi-style-paste-input")?.addEventListener("input", () => {
+    syncMultiStyleSelectionFromPasteBox();
+  });
+
+  document.getElementById("multi-style-picker-search")?.addEventListener("input", () => {
+    renderMultiStylePickerChecklist();
+  });
+
+  document.getElementById("multi-style-selected-only")?.addEventListener("change", () => {
+    renderMultiStylePickerChecklist();
+  });
+
+  document.getElementById("btn-multi-style-select-visible")?.addEventListener("click", () => {
+    document.querySelectorAll("#multi-style-checklist input[type='checkbox']").forEach(chk => {
+      chk.checked = true;
+      _activeMultiStyleSelected.add(chk.value.toUpperCase());
+      chk.closest(".multi-style-option-card")?.classList.add("checked");
+    });
+    syncMultiStylePasteBoxFromSelection();
+  });
+
+  document.getElementById("btn-multi-style-uncheck-all")?.addEventListener("click", () => {
+    _activeMultiStyleSelected.clear();
+    const pasteBox = document.getElementById("multi-style-paste-input");
+    if (pasteBox) pasteBox.value = "";
+    renderMultiStylePickerChecklist();
+  });
+
+  document.getElementById("btn-multi-style-clear")?.addEventListener("click", () => {
+    _activeMultiStyleSelected.clear();
+    const pasteBox = document.getElementById("multi-style-paste-input");
+    if (pasteBox) pasteBox.value = "";
+    applyMultiStyleSelectionToTarget(false);
+  });
+
+  document.getElementById("btn-multi-style-apply")?.addEventListener("click", () => {
+    applyMultiStyleSelectionToTarget(false);
+  });
+
+  document.getElementById("btn-multi-style-whatsapp")?.addEventListener("click", () => {
+    applyMultiStyleSelectionToTarget(true);
+  });
+}
+
+function getFilteredMasterInventory(override = null) {
+  const searchQuery = override && override.searchQuery !== undefined
+    ? String(override.searchQuery || "").trim()
+    : (document.getElementById("master-search-input")?.value || "").trim();
+  const selectedContractor = override && override.selectedContractor !== undefined
+    ? String(override.selectedContractor || "").trim()
+    : (document.getElementById("filter-contractor")?.value || "").trim();
+  const selectedCategory = override && override.selectedCategory !== undefined
+    ? String(override.selectedCategory || "").trim()
+    : (document.getElementById("filter-category")?.value || "").trim();
+  const selectedBalance = override && override.selectedBalance !== undefined
+    ? String(override.selectedBalance || "").trim()
+    : (document.getElementById("filter-balance-status")?.value || "").trim();
+  const selectedDeadline = override && override.selectedDeadline !== undefined
+    ? String(override.selectedDeadline || "").trim()
+    : (document.getElementById("filter-master-deadline")?.value || "").trim();
+
+  let list = window.db?.getMasterInventory ? window.db.getMasterInventory() : [];
+  list = list.filter(item => {
+    const resolvedCont = resolveLogContractor(item);
+    const queryPassed = matchesMultiStyleSearch(searchQuery, [
+      item.style_code,
+      item.category,
+      item.contractor_name,
+      resolvedCont,
+      item.challan_rec,
+      item.challan_dis,
+      item.date_receive,
+      item.date_dispatch,
+      item.remarks
+    ]);
+
+    const contractorPassed = !selectedContractor ||
+      (item.contractor_name || "").toLowerCase() === selectedContractor.toLowerCase() ||
+      resolvedCont.toLowerCase() === selectedContractor.toLowerCase();
+    const categoryPassed = !selectedCategory || (item.category || "").toLowerCase() === selectedCategory.toLowerCase();
+
+    let balancePassed = true;
+    if (selectedBalance === "pending_hemb") balancePassed = item.balance_from_hemb > 0;
+    if (selectedBalance === "pending_stock") balancePassed = item.balance_from_stock > 0;
+    if (selectedBalance === "completed") balancePassed = item.balance_from_hemb === 0 && item.balance_from_stock === 0;
+
+    let deadlinePassed = true;
+    if (selectedDeadline) {
+      const status = item.overdue_info ? item.overdue_info.status : "";
+      if (selectedDeadline === "overdue") deadlinePassed = (status === "overdue");
+      else if (selectedDeadline === "due_soon") deadlinePassed = (status === "due_soon" || status === "due_today");
+      else if (selectedDeadline === "on_track") deadlinePassed = (status === "on_schedule");
+    }
+
+    return queryPassed && contractorPassed && categoryPassed && balancePassed && deadlinePassed;
+  });
+
+  return list;
+}
+
+// -------------------------------------------------------------
 // TAB 1: MASTER INVENTORY TABLE (Aggregated per Style + Category)
 // -------------------------------------------------------------
 function initMasterInventoryView() {
+  initMultiStyleFilterController();
   const searchInput = document.getElementById("master-search-input");
   const contractorFilter = document.getElementById("filter-contractor");
   const categoryFilter = document.getElementById("filter-category");
@@ -1545,48 +2090,18 @@ function renderMasterInventory() {
   const canDelete = window.db.canUserPerformAction("can_delete");
   const canCreate = window.db.canUserPerformAction("can_create");
 
-  const searchQuery = (document.getElementById("master-search-input")?.value || "").toLowerCase().trim();
+  const searchQuery = (document.getElementById("master-search-input")?.value || "").trim();
   renderWorkDistributionSearchPreview(searchQuery, "master-search-dist-preview");
   const selectedContractor = document.getElementById("filter-contractor")?.value || "";
   const selectedCategory = document.getElementById("filter-category")?.value || "";
   const selectedBalance = document.getElementById("filter-balance-status")?.value || "";
   const selectedDeadline = document.getElementById("filter-master-deadline")?.value || "";
 
-  let list = window.db.getMasterInventory();
-
-  // Filter
-  list = list.filter(item => {
-    const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-    const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-    const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-    const challanRecMatch = (item.challan_rec || "").toLowerCase().includes(searchQuery);
-    const challanDisMatch = (item.challan_dis || "").toLowerCase().includes(searchQuery);
-    const dateRecMatch = (item.date_receive || "").toLowerCase().includes(searchQuery);
-    const dateDisMatch = (item.date_dispatch || "").toLowerCase().includes(searchQuery);
-    const queryPassed = !searchQuery || codeMatch || catMatch || contMatch || challanRecMatch || challanDisMatch || dateRecMatch || dateDisMatch;
-
-    const contractorPassed = !selectedContractor || (item.contractor_name || "").toLowerCase() === selectedContractor.toLowerCase();
-    const categoryPassed = !selectedCategory || (item.category || "").toLowerCase() === selectedCategory.toLowerCase();
-
-    let balancePassed = true;
-    if (selectedBalance === "pending_hemb") balancePassed = item.balance_from_hemb > 0;
-    if (selectedBalance === "pending_stock") balancePassed = item.balance_from_stock > 0;
-    if (selectedBalance === "completed") balancePassed = item.balance_from_hemb === 0 && item.balance_from_stock === 0;
-
-    let deadlinePassed = true;
-    if (selectedDeadline) {
-      const status = item.overdue_info ? item.overdue_info.status : "";
-      if (selectedDeadline === "overdue") deadlinePassed = (status === "overdue");
-      else if (selectedDeadline === "due_soon") deadlinePassed = (status === "due_soon" || status === "due_today");
-      else if (selectedDeadline === "on_track") deadlinePassed = (status === "on_schedule");
-    }
-
-    return queryPassed && contractorPassed && categoryPassed && balancePassed && deadlinePassed;
-  });
+  const list = getFilteredMasterInventory();
 
   const totalFilteredCount = list.length;
   const isSearchActive = Boolean(searchQuery);
-  const displayLimit = 50;
+  const displayLimit = isSearchActive ? 500 : 50;
   const displayList = list.slice(0, displayLimit);
 
   // Update records count badge in toolbar
@@ -1601,8 +2116,10 @@ function renderMasterInventory() {
     }
   }
 
+  updateMultiStyleButtonBadges();
+
   if (list.length === 0) {
-    const isFiltered = !!(searchQuery || selectedContractor || selectedCategory || selectedBalance);
+    const isFiltered = !!(searchQuery || selectedContractor || selectedCategory || selectedBalance || selectedDeadline);
     const isSyncLoading = !isFiltered && window._initialNeonSyncDone === false;
     tbody.innerHTML = `
       <tr>
@@ -2020,7 +2537,7 @@ function renderReceivingLog() {
   const canEdit = window.db.canUserPerformAction("can_edit");
   const canDelete = window.db.canUserPerformAction("can_delete");
 
-  const searchQuery = (document.getElementById("rec-search-input")?.value || "").toLowerCase().trim();
+  const searchQuery = (document.getElementById("rec-search-input")?.value || "").trim();
   renderWorkDistributionSearchPreview(searchQuery, "rec-search-dist-preview");
   const selectedCat = document.getElementById("filter-rec-category")?.value || "";
   const selectedCont = document.getElementById("filter-rec-contractor")?.value || "";
@@ -2031,16 +2548,21 @@ function renderReceivingLog() {
 
   // Filter
   list = list.filter(item => {
-    const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-    const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-    const challanMatch = (item.challan_rec || "").toLowerCase().includes(searchQuery);
-    const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-    const remarksMatch = (item.remarks || "").toLowerCase().includes(searchQuery);
-    const dateTextMatch = (item.date_receive || "").toLowerCase().includes(searchQuery);
-    const queryPassed = !searchQuery || codeMatch || catMatch || challanMatch || contMatch || remarksMatch || dateTextMatch;
+    const resolvedCont = resolveLogContractor(item);
+    const queryPassed = matchesMultiStyleSearch(searchQuery, [
+      item.style_code,
+      item.category,
+      item.challan_rec,
+      item.contractor_name,
+      resolvedCont,
+      item.remarks,
+      item.date_receive
+    ]);
 
     const catPassed = !selectedCat || (item.category || "").toLowerCase() === selectedCat.toLowerCase();
-    const contPassed = !selectedCont || (item.contractor_name || "").toLowerCase() === selectedCont.toLowerCase();
+    const contPassed = !selectedCont ||
+      (item.contractor_name || "").toLowerCase() === selectedCont.toLowerCase() ||
+      resolvedCont.toLowerCase() === selectedCont.toLowerCase();
     const datePassed = matchesLogDateFilter(item.date_receive, dateFromVal, dateToVal);
 
     return queryPassed && catPassed && contPassed && datePassed;
@@ -2051,8 +2573,9 @@ function renderReceivingLog() {
 
   const totalFilteredCount = list.length;
   const isFilterActive = Boolean(searchQuery || selectedCat || selectedCont || dateFromVal || dateToVal);
-  const displayLimit = 50;
+  const displayLimit = isFilterActive ? 500 : 50;
   const displayList = list.slice(0, displayLimit);
+  updateMultiStyleButtonBadges();
 
   // Update records count badge in toolbar
   const recBadge = document.getElementById("rec-records-badge");
@@ -2271,7 +2794,7 @@ function renderDispatchLog() {
   const canEdit = window.db.canUserPerformAction("can_edit");
   const canDelete = window.db.canUserPerformAction("can_delete");
 
-  const searchQuery = (document.getElementById("dis-search-input")?.value || "").toLowerCase().trim();
+  const searchQuery = (document.getElementById("dis-search-input")?.value || "").trim();
   renderWorkDistributionSearchPreview(searchQuery, "dis-search-dist-preview");
   const selectedCat = document.getElementById("filter-dis-category")?.value || "";
   const selectedCont = document.getElementById("filter-dis-contractor")?.value || "";
@@ -2282,16 +2805,21 @@ function renderDispatchLog() {
 
   // Filter
   list = list.filter(item => {
-    const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-    const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-    const challanMatch = (item.challan_dis || "").toLowerCase().includes(searchQuery);
-    const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-    const remarksMatch = (item.remarks || "").toLowerCase().includes(searchQuery);
-    const dateTextMatch = (item.date_dispatch || "").toLowerCase().includes(searchQuery);
-    const queryPassed = !searchQuery || codeMatch || catMatch || challanMatch || contMatch || remarksMatch || dateTextMatch;
+    const resolvedCont = resolveLogContractor(item);
+    const queryPassed = matchesMultiStyleSearch(searchQuery, [
+      item.style_code,
+      item.category,
+      item.challan_dis,
+      item.contractor_name,
+      resolvedCont,
+      item.remarks,
+      item.date_dispatch
+    ]);
 
     const catPassed = !selectedCat || (item.category || "").toLowerCase() === selectedCat.toLowerCase();
-    const contPassed = !selectedCont || (item.contractor_name || "").toLowerCase() === selectedCont.toLowerCase();
+    const contPassed = !selectedCont ||
+      (item.contractor_name || "").toLowerCase() === selectedCont.toLowerCase() ||
+      resolvedCont.toLowerCase() === selectedCont.toLowerCase();
     const datePassed = matchesLogDateFilter(item.date_dispatch, dateFromVal, dateToVal);
 
     return queryPassed && catPassed && contPassed && datePassed;
@@ -2302,8 +2830,9 @@ function renderDispatchLog() {
 
   const totalFilteredCount = list.length;
   const isFilterActive = Boolean(searchQuery || selectedCat || selectedCont || dateFromVal || dateToVal);
-  const displayLimit = 50;
+  const displayLimit = isFilterActive ? 500 : 50;
   const displayList = list.slice(0, displayLimit);
+  updateMultiStyleButtonBadges();
 
   // Update records count badge in toolbar
   const disBadge = document.getElementById("dis-records-badge");
@@ -2528,8 +3057,10 @@ function initDesignerSamplesView() {
   document.getElementById("btn-export-ds-csv")?.addEventListener("click", exportDesignerSamplesToCSV);
 }
 
-function getFilteredDesignerSamples() {
-  const searchQuery = (document.getElementById("ds-search-input")?.value || "").toLowerCase().trim();
+function getFilteredDesignerSamples(searchOverride = undefined) {
+  const searchQuery = searchOverride !== undefined
+    ? String(searchOverride || "").trim()
+    : (document.getElementById("ds-search-input")?.value || "").trim();
   const selectedItem = document.getElementById("filter-ds-item")?.value || "";
   const selectedStatus = document.getElementById("filter-ds-status")?.value || "";
   const dateFromVal = document.getElementById("filter-ds-date-from")?.value || "";
@@ -2538,12 +3069,13 @@ function getFilteredDesignerSamples() {
 
   let list = window.db.getDesignerSamples();
   list = list.filter(item => {
-    const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-    const itemMatch = (item.item_type || "").toLowerCase().includes(searchQuery);
-    const challanMatch = (item.challan_no || "").toLowerCase().includes(searchQuery);
-    const remarksMatch = (item.remarks || "").toLowerCase().includes(searchQuery);
-    const dateTextMatch = (item.entry_date || "").toLowerCase().includes(searchQuery);
-    const queryPassed = !searchQuery || codeMatch || itemMatch || challanMatch || remarksMatch || dateTextMatch;
+    const queryPassed = matchesMultiStyleSearch(searchQuery, [
+      item.style_code,
+      item.item_type,
+      item.challan_no,
+      item.remarks,
+      item.entry_date
+    ]);
 
     const itemPassed = !selectedItem || (item.item_type || "").toLowerCase() === selectedItem.toLowerCase();
     const statusPassed = !selectedStatus || (selectedStatus === "moved" ? Boolean(item.moved_to_stock) : !Boolean(item.moved_to_stock));
@@ -2566,8 +3098,9 @@ function renderDesignerSamples() {
 
   const { list, isFilterActive } = getFilteredDesignerSamples();
   const totalFilteredCount = list.length;
-  const displayLimit = 100;
+  const displayLimit = isFilterActive ? 500 : 100;
   const displayList = list.slice(0, displayLimit);
+  updateMultiStyleButtonBadges();
 
   const badgeEl = document.getElementById("ds-records-badge");
   if (badgeEl) {
@@ -2984,8 +3517,10 @@ function populatePendingContractorFilter(pipelineRows = []) {
   }
 }
 
-function getFilteredPendingStyles() {
-  const searchQuery = (document.getElementById("ps-search-input")?.value || "").toLowerCase().trim();
+function getFilteredPendingStyles(searchOverride = undefined) {
+  const searchQuery = searchOverride !== undefined
+    ? String(searchOverride || "").trim()
+    : (document.getElementById("ps-search-input")?.value || "").trim();
   const stageVal = document.getElementById("filter-ps-stage")?.value || "active";
   const catVal = (document.getElementById("filter-ps-category")?.value || "").toLowerCase().trim();
   const contVal = (document.getElementById("filter-ps-contractor")?.value || "").toLowerCase().trim();
@@ -3008,14 +3543,15 @@ function getFilteredPendingStyles() {
       if (!item.is_resolved && item.stage !== "resolved") return false;
     }
 
-    const qMatch = !searchQuery ||
-      (item.style_code || "").toLowerCase().includes(searchQuery) ||
-      (item.category || "").toLowerCase().includes(searchQuery) ||
-      (item.contractor_name || "").toLowerCase().includes(searchQuery) ||
-      (item.floor || "").toLowerCase().includes(searchQuery) ||
-      (item.ref_date || "").toLowerCase().includes(searchQuery) ||
-      (item.challan_rec || "").toLowerCase().includes(searchQuery) ||
-      (item.remarks || "").toLowerCase().includes(searchQuery);
+    const qMatch = matchesMultiStyleSearch(searchQuery, [
+      item.style_code,
+      item.category,
+      item.contractor_name,
+      item.floor,
+      item.ref_date,
+      item.challan_rec,
+      item.remarks
+    ]);
 
     const catMatch = !catVal || (item.category || "").toLowerCase() === catVal;
     const contMatch = !contVal || (item.contractor_name || "").toLowerCase().includes(contVal);
@@ -3023,6 +3559,9 @@ function getFilteredPendingStyles() {
     return qMatch && catMatch && contMatch;
   });
 
+  if (typeof updateMultiStyleButtonBadges === "function" && searchOverride === undefined) {
+    updateMultiStyleButtonBadges();
+  }
   return { list: filtered, allRows, isFilterActive };
 }
 
@@ -4475,6 +5014,16 @@ function initFinalStyleView() {
     btnClearDaily.addEventListener("click", clearDailySheetAction);
   }
 
+  const dailySearchInp = document.getElementById("daily-search-input");
+  const debouncedRenderDaily = debounce(() => renderFinalStyleSheet(), 120);
+  if (dailySearchInp) {
+    dailySearchInp.addEventListener("input", () => debouncedRenderDaily());
+  }
+  document.getElementById("btn-clear-daily-filter")?.addEventListener("click", () => {
+    if (dailySearchInp) dailySearchInp.value = "";
+    renderFinalStyleSheet();
+  });
+
   // Live Style Code autocomplete & category update for Daily Sheet quick add
   const quickStyleInput = document.getElementById("quick-style-input");
   const quickSelect = document.getElementById("quick-style-select"); // backward compatibility if present
@@ -4600,6 +5149,27 @@ function setQuickRemark(tag) {
   }
 }
 
+function getFilteredDailyStyles(searchOverride = undefined) {
+  const dailyQuery = searchOverride !== undefined
+    ? String(searchOverride || "").trim()
+    : (document.getElementById("daily-search-input")?.value || "").trim();
+  const allList = window.db?.getFinalStyles ? window.db.getFinalStyles() : [];
+  if (!dailyQuery) return { list: allList, allList, dailyQuery: "" };
+
+  const filtered = allList.filter(item => {
+    const resolvedCont = resolveLogContractor(item);
+    return matchesMultiStyleSearch(dailyQuery, [
+      item.style_code,
+      item.category,
+      item.contractor_name,
+      resolvedCont,
+      item.remarks,
+      item.time_remarks
+    ]);
+  });
+  return { list: filtered, allList, dailyQuery };
+}
+
 function renderFinalStyleSheet() {
   const tbody = document.getElementById("tbody-final-styles");
   const tfoot = document.getElementById("tfoot-final-styles");
@@ -4608,26 +5178,29 @@ function renderFinalStyleSheet() {
   const canEdit = window.db.canUserPerformAction("can_edit");
   const canDelete = window.db.canUserPerformAction("can_delete");
 
-  const list = window.db.getFinalStyles();
+  const { list, allList, dailyQuery } = getFilteredDailyStyles();
 
   const totalFilteredCount = list.length;
-  const displayLimit = 50;
+  const displayLimit = dailyQuery ? 500 : 50;
   const displayList = list.slice(0, displayLimit);
 
   const finalBadge = document.getElementById("final-records-badge");
   if (finalBadge) {
-    if (totalFilteredCount > displayLimit) {
+    if (dailyQuery) {
+      finalBadge.textContent = `Filtered: ${totalFilteredCount} of ${allList.length} styles`;
+    } else if (totalFilteredCount > displayLimit) {
       finalBadge.textContent = `Showing 50 of ${totalFilteredCount} styles`;
     } else {
       finalBadge.textContent = `${totalFilteredCount} Active Styles`;
     }
   }
+  updateMultiStyleButtonBadges();
 
   if (list.length === 0) {
     tbody.innerHTML = `
       <tr>
         <td colspan="11" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
-          No styles added to this sheet yet. Select a Style Code & Category above or click <strong>"Auto-Add Active Styles"</strong>.
+          ${dailyQuery ? `No daily sheet styles match "${escapeHtml(dailyQuery)}".` : `No styles added to this sheet yet. Select a Style Code & Category above or click <strong>"Auto-Add Active Styles"</strong>.`}
         </td>
       </tr>
     `;
@@ -10829,7 +11402,7 @@ function renderPaymentSheet() {
   const canDelete = window.db.canUserPerformAction("can_delete");
   const canCreate = window.db.canUserPerformAction("can_create");
 
-  const query = (document.getElementById("payment-search-input")?.value || "").toLowerCase().trim();
+  const query = (document.getElementById("payment-search-input")?.value || "").trim();
   const channelFilter = document.getElementById("filter-payment-channel")?.value || "";
   const statusFilter = document.getElementById("filter-payment-status")?.value || "";
   const contractorFilter = (document.getElementById("filter-payment-contractor")?.value || "").toLowerCase().trim();
@@ -10914,18 +11487,20 @@ function renderPaymentSheet() {
   // Update navigation badge for payment sheet
   const badgePayment = document.getElementById("badge-payment-count");
   if (badgePayment) badgePayment.textContent = list.length;
+  updateMultiStyleButtonBadges();
 
   // Filter list for active view (sub-filters query, channel, status, contractor)
   const filtered = sourceItems.filter(item => {
-    // Query match
-    const qMatch = !query ||
-      (item.style_code || "").toLowerCase().includes(query) ||
-      (item.contractor_name || "").toLowerCase().includes(query) ||
-      (item.working || item.category || "").toLowerCase().includes(query) ||
-      (item.remarks_1 || item.remarks || "").toLowerCase().includes(query) ||
-      (item.remarks_2 || item.status_remarks || "").toLowerCase().includes(query) ||
-      (item.target_floor || "").toLowerCase().includes(query) ||
-      (item.period || "").toLowerCase().includes(query);
+    // Query match (single or comma/newline multi-style)
+    const qMatch = matchesMultiStyleSearch(query, [
+      item.style_code,
+      item.contractor_name,
+      item.working || item.category,
+      item.remarks_1 || item.remarks,
+      item.remarks_2 || item.status_remarks,
+      item.target_floor,
+      item.period
+    ]);
 
     // Channel filter
     const cMatch = !channelFilter || item.payment_channel === channelFilter;
@@ -12653,11 +13228,16 @@ function initWorkDistributionView() {
 
   const distEntryForm = document.getElementById("form-distribution-entry");
   if (distEntryForm) {
-    distEntryForm.addEventListener("submit", saveDistributionEntryAction);
+    distEntryForm.addEventListener("submit", (e) => saveDistributionEntryAction(e, true));
   }
 
-  // Exact Tab Key Navigation Loop requested by user:
-  // Remarks -> Tab -> Save Button -> Tab -> Cancel Button -> Tab -> Style Code (Loops back seamlessly)
+  const distSaveCloseBtn = document.getElementById("btn-save-dist-close");
+  if (distSaveCloseBtn) {
+    distSaveCloseBtn.addEventListener("click", (e) => saveDistributionEntryAction(e, false));
+  }
+
+  // Exact Tab Key Navigation Loop:
+  // Remarks -> Tab -> Save & Add Next -> Tab -> Save & Close -> Tab -> Close -> Tab -> Style Code
   const distRemarksInput = document.getElementById("dist-entry-remarks");
   const distSaveBtn = document.getElementById("btn-save-dist-entry");
   const distCancelBtn = document.getElementById("btn-cancel-dist-entry");
@@ -12675,13 +13255,26 @@ function initWorkDistributionView() {
   if (distSaveBtn) {
     distSaveBtn.addEventListener("keydown", (e) => {
       if (e.key === "Tab") {
+        e.preventDefault();
         if (!e.shiftKey) {
-          e.preventDefault();
-          distCancelBtn?.focus();
+          if (distSaveCloseBtn && distSaveCloseBtn.style.display !== "none") {
+            distSaveCloseBtn.focus();
+          } else {
+            distCancelBtn?.focus();
+          }
         } else {
-          e.preventDefault();
           distRemarksInput?.focus();
         }
+      }
+    });
+  }
+
+  if (distSaveCloseBtn) {
+    distSaveCloseBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        if (!e.shiftKey) distCancelBtn?.focus();
+        else distSaveBtn?.focus();
       }
     });
   }
@@ -12695,7 +13288,11 @@ function initWorkDistributionView() {
           distStyleCodeInput?.select();
         } else {
           e.preventDefault();
-          distSaveBtn?.focus();
+          if (distSaveCloseBtn && distSaveCloseBtn.style.display !== "none") {
+            distSaveCloseBtn.focus();
+          } else {
+            distSaveBtn?.focus();
+          }
         }
       }
     });
@@ -12971,24 +13568,27 @@ function renderWorkDistribution() {
   renderDistributionContractorChips(periodEntries);
 
   // 3. Apply Search & Table Filters
-  const query = (document.getElementById("search-dist-input")?.value || "").toLowerCase().trim();
+  const query = (document.getElementById("search-dist-input")?.value || "").trim();
   const contFilterVal = (document.getElementById("filter-dist-contractor")?.value || activeDistContractorFilter || "").toLowerCase().trim();
   const floorFilterVal = (document.getElementById("filter-dist-floor")?.value || "").toLowerCase().trim();
   const itemFilterVal = (document.getElementById("filter-dist-item")?.value || "").toLowerCase().trim();
+  updateMultiStyleButtonBadges();
 
   // If query is present, search across ALL entries across all time periods!
   // If query is empty, filter within periodEntries (the active selected period).
   const sourceEntries = query ? allEntries : periodEntries;
 
   const filtered = sourceEntries.filter(item => {
-    // Search query (checks style_code, contractor, item, floor, period, remarks)
-    const qMatch = !query ||
-      (item.style_code || "").toLowerCase().includes(query) ||
-      (item.contractor_name || "").toLowerCase().includes(query) ||
-      (item.item || "").toLowerCase().includes(query) ||
-      (item.floor || "").toLowerCase().includes(query) ||
-      (item.period || "").toLowerCase().includes(query) ||
-      (item.remarks || "").toLowerCase().includes(query);
+    // Search query (supports comma/newline multi-style filtering)
+    const qMatch = matchesMultiStyleSearch(query, [
+      item.style_code,
+      item.contractor_name,
+      item.item,
+      item.floor,
+      item.period,
+      item.dist_date,
+      item.remarks
+    ]);
 
     // Contractor filter
     let cMatch = true;
@@ -13194,6 +13794,16 @@ function openDistributionEntryModal(id = null) {
   const remarksInp = document.getElementById("dist-entry-remarks");
   const titleEl = document.getElementById("dist-entry-modal-title");
   const saveBtn = document.getElementById("btn-save-dist-entry");
+  const saveCloseBtn = document.getElementById("btn-save-dist-close");
+  const cancelBtn = document.getElementById("btn-cancel-dist-entry");
+  const savedBadge = document.getElementById("dist-modal-saved-badge");
+
+  window._distModalSavedCount = 0;
+  if (savedBadge) {
+    savedBadge.style.display = "none";
+    savedBadge.textContent = "";
+  }
+  if (cancelBtn) cancelBtn.textContent = "Cancel";
 
   const todayIso = new Date().toISOString().split("T")[0];
 
@@ -13220,6 +13830,7 @@ function openDistributionEntryModal(id = null) {
     if (floorInp) floorInp.value = existing.floor || "";
     if (remarksInp) remarksInp.value = existing.remarks || "";
     if (saveBtn) saveBtn.textContent = "✓ Update Distribution Entry";
+    if (saveCloseBtn) saveCloseBtn.style.display = "none";
   } else {
     if (titleEl) titleEl.textContent = "📦 Work Distribution Entry";
     if (idInp) idInp.value = "";
@@ -13244,7 +13855,11 @@ function openDistributionEntryModal(id = null) {
     if (itemSel) itemSel.value = "SHIRT";
     if (floorInp) floorInp.value = "";
     if (remarksInp) remarksInp.value = "";
-    if (saveBtn) saveBtn.textContent = "✓ Save Distribution Entry";
+    if (saveBtn) saveBtn.textContent = "✓ Save & Add Next";
+    if (saveCloseBtn) {
+      saveCloseBtn.style.display = "inline-flex";
+      saveCloseBtn.textContent = "✓ Save & Close";
+    }
   }
 
   calculateDistEntryTotal();
@@ -13258,7 +13873,7 @@ function openDistributionEntryModal(id = null) {
 }
 window.openDistributionEntryModal = openDistributionEntryModal;
 
-async function saveDistributionEntryAction(e) {
+async function saveDistributionEntryAction(e, keepOpenForNext = true) {
   if (e && e.preventDefault) e.preventDefault();
   window.lastUserActionTime = Date.now();
 
@@ -13301,7 +13916,9 @@ async function saveDistributionEntryAction(e) {
   }
 
   const saveBtn = document.getElementById("btn-save-dist-entry");
+  const saveCloseBtn = document.getElementById("btn-save-dist-close");
   if (saveBtn) saveBtn.disabled = true;
+  if (saveCloseBtn) saveCloseBtn.disabled = true;
 
   try {
     const payload = {
@@ -13337,13 +13954,56 @@ async function saveDistributionEntryAction(e) {
     }
 
     localStorage.setItem("craftflow_active_dist_period", periodStr);
-    closeModal("modal-distribution-entry");
     populateDistributionPeriods();
     renderAll();
+
+    if (keepOpenForNext && !idVal) {
+      window._distModalSavedCount = (window._distModalSavedCount || 0) + 1;
+      const allDist = window.db.getWorkDistribution();
+      const maxSr = allDist.length > 0 ? Math.max(...allDist.map(w => parseInt(w.sr_no, 10) || 0)) : 0;
+
+      const idEl = document.getElementById("dist-entry-id");
+      const srEl = document.getElementById("dist-entry-sr");
+      const styleEl = document.getElementById("dist-entry-style-code");
+      const contEl = document.getElementById("dist-entry-contractor");
+      const pcsEl = document.getElementById("dist-entry-pcs-qty");
+      const rateEl = document.getElementById("dist-entry-rate");
+      const floorEl = document.getElementById("dist-entry-floor");
+      const remEl = document.getElementById("dist-entry-remarks");
+      const savedBadge = document.getElementById("dist-modal-saved-badge");
+      const cancelBtn = document.getElementById("btn-cancel-dist-entry");
+
+      if (idEl) idEl.value = "";
+      if (srEl) srEl.value = Math.max(maxSr + 1, (srVal || maxSr) + 1);
+      if (styleEl) styleEl.value = "";
+      if (contEl) contEl.value = "";
+      if (pcsEl) pcsEl.value = "";
+      if (rateEl) rateEl.value = "";
+      if (floorEl) floorEl.value = "";
+      if (remEl) remEl.value = "";
+      calculateDistEntryTotal();
+
+      if (cancelBtn) cancelBtn.textContent = "Done / Close";
+      if (savedBadge) {
+        savedBadge.style.display = "inline-flex";
+        savedBadge.className = "badge-tag inline";
+        savedBadge.textContent = `✓ Saved #${window._distModalSavedCount}: ${styleCode} (${contractor}) — Next entry ready!`;
+      }
+
+      setTimeout(() => {
+        if (styleEl) {
+          styleEl.focus();
+          styleEl.select();
+        }
+      }, 40);
+    } else {
+      closeModal("modal-distribution-entry");
+    }
   } catch (err) {
     showToast(`Error saving distribution entry: ${err.message}`, "error");
   } finally {
     if (saveBtn) saveBtn.disabled = false;
+    if (saveCloseBtn) saveCloseBtn.disabled = false;
   }
 }
 
@@ -14928,9 +15588,29 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     }));
   } else if (sheetType === "distribution") {
     const activePeriod = (typeof getActiveDistributionPeriod === "function") ? getActiveDistributionPeriod() : "all";
+    const query = (document.getElementById("search-dist-input")?.value || "").trim();
+    const contFilterVal = (document.getElementById("filter-dist-contractor")?.value || "").toLowerCase().trim();
+    const floorFilterVal = (document.getElementById("filter-dist-floor")?.value || "").toLowerCase().trim();
+    const itemFilterVal = (document.getElementById("filter-dist-item")?.value || "").toLowerCase().trim();
     let list = window.db?.getWorkDistribution ? window.db.getWorkDistribution() : [];
-    if (activePeriod && activePeriod !== "all") {
+    if (!query && activePeriod && activePeriod !== "all") {
       list = list.filter(e => (e.period || "").trim().toLowerCase() === activePeriod.trim().toLowerCase());
+    }
+    if (query || contFilterVal || floorFilterVal || itemFilterVal) {
+      list = list.filter(item => {
+        const qMatch = matchesMultiStyleSearch(query, [
+          item.style_code, item.contractor_name, item.item, item.floor, item.period, item.dist_date, item.remarks
+        ]);
+        let cMatch = true;
+        if (contFilterVal) {
+          cMatch = contFilterVal === "joint"
+            ? (item.contractor_name || "").includes("/")
+            : (item.contractor_name || "").toLowerCase().includes(contFilterVal);
+        }
+        const fMatch = !floorFilterVal || (item.floor || "").toLowerCase() === floorFilterVal;
+        const iMatch = !itemFilterVal || (item.item || "").toLowerCase() === itemFilterVal;
+        return qMatch && cMatch && fMatch && iMatch;
+      });
     }
     rows = list.map((w, i) => ({
       sr_no: w.sr_no || (i + 1),
@@ -14946,9 +15626,31 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     }));
   } else if (sheetType === "payment") {
     const activePeriod = (typeof getActiveRateApprovalPeriod === "function") ? getActiveRateApprovalPeriod() : "all";
+    const query = (document.getElementById("payment-search-input")?.value || "").trim();
+    const channelFilter = document.getElementById("filter-payment-channel")?.value || "";
+    const statusFilter = document.getElementById("filter-payment-status")?.value || "";
+    const contractorFilter = (document.getElementById("filter-payment-contractor")?.value || "").toLowerCase().trim();
     let list = window.db?.getPaymentSheets ? window.db.getPaymentSheets().slice() : [];
-    if (activePeriod && activePeriod !== "all") {
+    if (!query && activePeriod && activePeriod !== "all") {
       list = list.filter(p => (p.period || "").trim().toLowerCase() === activePeriod.trim().toLowerCase());
+    }
+    if (query || channelFilter || statusFilter || contractorFilter) {
+      list = list.filter(item => {
+        const qMatch = matchesMultiStyleSearch(query, [
+          item.style_code, item.contractor_name, item.working || item.category,
+          item.remarks_1 || item.remarks, item.remarks_2 || item.status_remarks,
+          item.target_floor, item.period
+        ]);
+        const cMatch = !channelFilter || item.payment_channel === channelFilter;
+        const rem2 = (item.remarks_2 || item.status_remarks || item.status || "").toLowerCase();
+        const totBal = item.total_balance != null ? item.total_balance : 0;
+        let sMatch = true;
+        if (statusFilter === "close") sMatch = rem2.includes("close") || totBal === 0;
+        else if (statusFilter === "deduction") sMatch = rem2.includes("deduction");
+        else if (statusFilter === "balance") sMatch = totBal > 0;
+        const contMatch = !contractorFilter || (item.contractor_name || "").toLowerCase() === contractorFilter;
+        return qMatch && cMatch && sMatch && contMatch;
+      });
     }
     list.sort((a, b) =>
       ((parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0) - (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0)) ||
@@ -14996,7 +15698,7 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     }));
   } else if (sheetType === "wages_sheet") {
     const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
-    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     let activeContName = (typeof _wagesActiveSubTab === "string" && _wagesActiveSubTab.startsWith("contractor:"))
       ? _wagesActiveSubTab.slice("contractor:".length)
       : "";
@@ -15007,10 +15709,7 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     const splitRowsPeriod = window.db?.getContractorPaySplits ? window.db.getContractorPaySplits(period) : [];
     const list = activeContName && window.db?.getContractorPaySplits
       ? window.db.getContractorPaySplits(period, activeContName).filter(r =>
-          !searchQuery ||
-          (r.style_code || "").toLowerCase().includes(searchQuery) ||
-          (r.category || "").toLowerCase().includes(searchQuery) ||
-          (r.remarks || "").toLowerCase().includes(searchQuery)
+          matchesMultiStyleSearch(searchQuery, [r.style_code, r.category, r.remarks, r.contractor_name])
         )
       : [];
 
@@ -15037,10 +15736,10 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     meta.dynamicTitle = `${activeContName ? activeContName.toUpperCase() + " — " : ""}WAGES SHEET (${period || "CURRENT PERIOD"})`;
   } else if (sheetType === "wages_all") {
     const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
-    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     const list = window.db?.getAllContractorsWagesSummary
       ? window.db.getAllContractorsWagesSummary(period).filter(r =>
-          !searchQuery || (r.contractor_name || "").toLowerCase().includes(searchQuery)
+          matchesMultiStyleSearch(searchQuery, [r.contractor_name])
         )
       : [];
     rows = list.map((c, i) => ({
@@ -15060,13 +15759,10 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     meta.dynamicTitle = `ALL CONTRACTORS WAGES SUMMARY (${period || "CURRENT PERIOD"})`;
   } else if (sheetType === "wages_joint") {
     const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
-    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     const list = (typeof getJointPaymentEntriesForPeriod === "function")
       ? getJointPaymentEntriesForPeriod(period).filter(j =>
-          !searchQuery ||
-          (j.style_code || "").toLowerCase().includes(searchQuery) ||
-          (j.raw_contractor || "").toLowerCase().includes(searchQuery) ||
-          (j.category || "").toLowerCase().includes(searchQuery)
+          matchesMultiStyleSearch(searchQuery, [j.style_code, j.raw_contractor, j.category])
         )
       : [];
     rows = list.map((j, i) => ({
@@ -15083,12 +15779,10 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     meta.dynamicTitle = `JOINT / SPLIT STYLES SHEET (${period || "CURRENT PERIOD"})`;
   } else if (sheetType === "wages_advances") {
     const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
-    const searchQuery = (document.getElementById("wages-search-input")?.value || "").toLowerCase().trim();
+    const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
     const list = window.db?.getContractorAdvances
       ? window.db.getContractorAdvances(period).filter(a =>
-          !searchQuery ||
-          (a.contractor_name || "").toLowerCase().includes(searchQuery) ||
-          (a.notes || "").toLowerCase().includes(searchQuery)
+          matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date])
         )
       : [];
     rows = list.map((a, i) => ({
@@ -15101,7 +15795,9 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
     }));
     meta.dynamicTitle = `ADVANCE & RETURN LEDGER (${period || "CURRENT PERIOD"})`;
   } else {
-    const list = window.db?.getFinalStyles ? window.db.getFinalStyles() : [];
+    const list = (typeof getFilteredDailyStyles === "function")
+      ? getFilteredDailyStyles().list
+      : (window.db?.getFinalStyles ? window.db.getFinalStyles() : []);
     rows = list.map((f, i) => ({
       sr_no: f.s_no || (i + 1),
       style_code: f.style_code || "",
@@ -15112,7 +15808,7 @@ function getPrintStudioSheetData(sheetType, enabledColIds = []) {
       balance_stock: Number(f.balance_from_stock) || 0,
       dispatch_hemb: Number(f.dispatch_from_hemb) || 0,
       balance_hemb: Number(f.balance_from_hemb) || 0,
-      remarks: f.time_remarks || "-"
+      remarks: f.remarks || f.time_remarks || "-"
     }));
   }
 
@@ -16293,6 +16989,27 @@ let currentWhatsAppSheet = "daily";
 let currentWhatsAppContractor = "all";
 let whatsappControllerInitialized = false;
 
+function formatWhatsAppFilterSummary(rawQuery) {
+  const parsed = parseMultiStyleQuery(rawQuery);
+  if (!parsed.rawLower) return "";
+  if (parsed.isMulti && parsed.tokens.length > 1) {
+    const preview = parsed.tokens.slice(0, 4).map(t => t.toUpperCase()).join(", ");
+    return parsed.tokens.length > 4
+      ? `${parsed.tokens.length} Styles (${preview} +${parsed.tokens.length - 4})`
+      : `${parsed.tokens.length} Styles (${preview})`;
+  }
+  return `Search: "${rawQuery}"`;
+}
+
+function getWhatsAppEffectiveSearch(pageInputId, syncWithPage) {
+  const waModal = document.getElementById("modal-whatsapp-table-image");
+  const waInput = document.getElementById("whatsapp-multistyle-input");
+  if (waModal && waModal.classList.contains("active") && waInput) {
+    return (waInput.value || "").trim();
+  }
+  return syncWithPage ? (document.getElementById(pageInputId)?.value || "").trim() : "";
+}
+
 const WHATSAPP_SHEET_DEFS = {
   daily: {
     id: "daily",
@@ -16326,6 +17043,8 @@ const WHATSAPP_SHEET_DEFS = {
       return Array.from(set).sort();
     },
     getData(contractorFilter = "all") {
+      const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
+      const searchQuery = getWhatsAppEffectiveSearch("daily-search-input", syncWithPage);
       const finalStyles = (window.db && window.db.getFinalStyles) ? window.db.getFinalStyles() : [];
       const master = (window.db && window.db.getMasterInventory) ? window.db.getMasterInventory() : [];
 
@@ -16334,12 +17053,13 @@ const WHATSAPP_SHEET_DEFS = {
           (m.style_code || "").toLowerCase() === (item.style_code || "").toLowerCase() &&
           (m.category || "").toLowerCase() === (item.category || "").toLowerCase()
         );
-        const cont = (match ? match.contractor_name : item.contractor_name) || "-";
-        const cut = match ? (Number(match.cut_qty) || 0) : 0;
-        const rec = match ? (Number(match.received_qty) || 0) : 0;
-        const stock = match ? (Number(match.balance_from_stock) || 0) : 0;
+        const rawCont = (match ? match.contractor_name : item.contractor_name) || "";
+        const cont = (rawCont && rawCont !== "-") ? rawCont : (resolveLogContractor(item) || "-");
+        const cut = match ? (Number(match.cut_qty) || 0) : (Number(item.cut_qty) || 0);
+        const rec = match ? (Number(match.received_qty) || 0) : (Number(item.received_qty) || 0);
+        const stock = match ? (Number(match.balance_from_stock) || 0) : (Number(item.balance_from_stock) || 0);
         const dis = match ? (Number(match.dispatch_from_hemb) || 0) : (Number(item.dispatch_from_hemb) || 0);
-        const hemb = match ? (Number(match.balance_from_hemb) || 0) : 0;
+        const hemb = match ? (Number(match.balance_from_hemb) || 0) : (Number(item.balance_from_hemb) || 0);
 
         return {
           sr_no: idx + 1,
@@ -16351,16 +17071,26 @@ const WHATSAPP_SHEET_DEFS = {
           balance_stock: stock,
           dispatch_hemb: dis,
           balance_hemb: hemb,
-          remarks: item.remarks || (match ? match.remarks || "" : "")
+          date_receive: match?.date_receive || "-",
+          challan_rec: match?.challan_rec || "-",
+          date_dispatch: match?.date_dispatch || "-",
+          challan_dis: match?.challan_dis || "-",
+          remarks: item.remarks || item.time_remarks || (match ? match.remarks || "" : "")
         };
       });
 
       const filterParts = [];
+      if (searchQuery) {
+        filterParts.push(formatWhatsAppFilterSummary(searchQuery));
+        rows = rows.filter(r => matchesMultiStyleSearch(searchQuery, [
+          r.style_code, r.category, r.contractor, r.remarks, r.challan_rec, r.challan_dis
+        ]));
+      }
       if (contractorFilter && contractorFilter !== "all") {
         filterParts.push(`Contractor: ${contractorFilter}`);
         rows = rows.filter(r => (r.contractor || "").toLowerCase() === contractorFilter.toLowerCase());
-        rows.forEach((r, i) => { r.sr_no = i + 1; });
       }
+      rows.forEach((r, i) => { r.sr_no = i + 1; });
 
       const totals = {
         cut_qty: rows.reduce((s, r) => s + (Number(r.cut_qty) || 0), 0),
@@ -16373,16 +17103,20 @@ const WHATSAPP_SHEET_DEFS = {
       return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "S NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
-      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 140, isStyleCode: true, get: (r) => r.style_code },
-      { id: "category", label: "CATEGORY", default: true, align: "center", width: 95, get: (r) => r.category },
-      { id: "contractor", label: "CONT NAME", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor },
-      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.cut_qty },
-      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.received_qty },
-      { id: "balance_stock", label: "BAL STOCK", default: true, align: "right", width: 95, isNumeric: true, isBalance: true, get: (r) => r.balance_stock },
-      { id: "dispatch_hemb", label: "DISPATCH H-EMB", default: true, align: "right", width: 115, isNumeric: true, get: (r) => r.dispatch_hemb },
-      { id: "balance_hemb", label: "BAL H-EMB", default: true, align: "right", width: 95, isNumeric: true, isBalance: true, get: (r) => r.balance_hemb },
-      { id: "remarks", label: "REMARKS / STATUS", default: true, align: "left", width: 180, get: (r) => r.remarks || "-" }
+      { id: "sr_no", label: "S NO", default: true, align: "center", width: 52, get: (r) => r.sr_no },
+      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
+      { id: "category", label: "CATEGORY", default: true, align: "center", width: 88, get: (r) => r.category },
+      { id: "contractor", label: "CONT NAME", default: true, align: "left", width: 120, isContractor: true, get: (r) => r.contractor },
+      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.cut_qty },
+      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.received_qty },
+      { id: "balance_stock", label: "BAL STOCK", default: true, align: "right", width: 90, isNumeric: true, isBalance: true, get: (r) => r.balance_stock },
+      { id: "date_receive", label: "REC DATE", default: false, align: "center", width: 105, isMultiline: true, get: (r) => r.date_receive },
+      { id: "challan_rec", label: "REC CHALLAN", default: false, align: "center", width: 105, isMultiline: true, get: (r) => r.challan_rec },
+      { id: "dispatch_hemb", label: "DISPATCH H-EMB", default: true, align: "right", width: 105, isNumeric: true, get: (r) => r.dispatch_hemb },
+      { id: "balance_hemb", label: "BAL H-EMB", default: true, align: "right", width: 90, isNumeric: true, isBalance: true, get: (r) => r.balance_hemb },
+      { id: "date_dispatch", label: "DIS DATE", default: false, align: "center", width: 105, isMultiline: true, get: (r) => r.date_dispatch },
+      { id: "challan_dis", label: "DIS CHALLAN", default: false, align: "center", width: 105, isMultiline: true, get: (r) => r.challan_dis },
+      { id: "remarks", label: "REMARKS / STATUS", default: true, align: "left", width: 185, isMultiline: true, get: (r) => r.remarks || "-" }
     ]
   },
 
@@ -16410,13 +17144,13 @@ const WHATSAPP_SHEET_DEFS = {
       let list = (window.db && window.db.getWorkDistribution) ? window.db.getWorkDistribution() : [];
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
 
-      const query = syncWithPage ? (document.getElementById("search-dist-input")?.value || "").toLowerCase().trim() : "";
+      const query = getWhatsAppEffectiveSearch("search-dist-input", syncWithPage);
       const contFilterVal = syncWithPage ? (document.getElementById("filter-dist-contractor")?.value || "").toLowerCase().trim() : "";
       const floorFilterVal = syncWithPage ? (document.getElementById("filter-dist-floor")?.value || "").toLowerCase().trim() : "";
       const itemFilterVal = syncWithPage ? (document.getElementById("filter-dist-item")?.value || "").toLowerCase().trim() : "";
 
       const filterParts = [];
-      if (query) filterParts.push(`Search: "${query}"`);
+      if (query) filterParts.push(formatWhatsAppFilterSummary(query));
       if (contFilterVal) filterParts.push(`Cont: ${contFilterVal}`);
       if (floorFilterVal) filterParts.push(`Floor: ${floorFilterVal}`);
       if (itemFilterVal) filterParts.push(`Item: ${itemFilterVal}`);
@@ -16428,15 +17162,17 @@ const WHATSAPP_SHEET_DEFS = {
         }
       }
 
-      if (syncWithPage && (query || contFilterVal || floorFilterVal || itemFilterVal)) {
+      if (query || (syncWithPage && (contFilterVal || floorFilterVal || itemFilterVal))) {
         list = list.filter(item => {
-          const qMatch = !query ||
-            (item.style_code || "").toLowerCase().includes(query) ||
-            (item.contractor_name || "").toLowerCase().includes(query) ||
-            (item.item || "").toLowerCase().includes(query) ||
-            (item.floor || "").toLowerCase().includes(query) ||
-            (item.period || "").toLowerCase().includes(query) ||
-            (item.remarks || "").toLowerCase().includes(query);
+          const qMatch = matchesMultiStyleSearch(query, [
+            item.style_code,
+            item.contractor_name,
+            item.item,
+            item.floor,
+            item.period,
+            item.dist_date,
+            item.remarks
+          ]);
 
           let cMatch = true;
           if (contFilterVal) {
@@ -16475,6 +17211,7 @@ const WHATSAPP_SHEET_DEFS = {
           item: item.item || "SHIRT",
           floor: item.floor || "-",
           total: total > 0 ? Math.round(total) : 0,
+          dist_date: item.dist_date || item.period || "-",
           period: item.period || "-",
           remarks: item.remarks || "-"
         };
@@ -16488,16 +17225,17 @@ const WHATSAPP_SHEET_DEFS = {
       return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
-      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 140, isStyleCode: true, get: (r) => r.style_code },
-      { id: "contractor_name", label: "CONT NAME", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
-      { id: "pcs_qty", label: "PCS QTY", default: true, align: "right", width: 95, isNumeric: true, get: (r) => r.pcs_qty },
-      { id: "rate", label: "RATE", default: true, align: "right", width: 80, isNumeric: true, get: (r) => r.rate },
-      { id: "item", label: "ITEM / CAT", default: true, align: "center", width: 95, get: (r) => r.item },
-      { id: "floor", label: "FLOOR", default: true, align: "center", width: 85, get: (r) => r.floor },
-      { id: "total", label: "TOTAL (PKR)", default: true, align: "right", width: 110, isNumeric: true, get: (r) => r.total },
-      { id: "period", label: "TIME PERIOD", default: true, align: "center", width: 125, get: (r) => r.period },
-      { id: "remarks", label: "REMARKS", default: false, align: "left", width: 140, get: (r) => r.remarks }
+      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 52, get: (r) => r.sr_no },
+      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
+      { id: "item", label: "ITEM / CAT", default: true, align: "center", width: 88, get: (r) => r.item },
+      { id: "contractor_name", label: "CONT NAME", default: true, align: "left", width: 125, isContractor: true, get: (r) => r.contractor_name },
+      { id: "pcs_qty", label: "PCS QTY", default: true, align: "right", width: 88, isNumeric: true, get: (r) => r.pcs_qty },
+      { id: "rate", label: "RATE", default: true, align: "right", width: 75, isNumeric: true, get: (r) => r.rate },
+      { id: "floor", label: "FLOOR", default: true, align: "center", width: 78, get: (r) => r.floor },
+      { id: "total", label: "TOTAL (PKR)", default: true, align: "right", width: 105, isNumeric: true, get: (r) => r.total },
+      { id: "dist_date", label: "DIST DATE", default: true, align: "center", width: 110, get: (r) => r.dist_date },
+      { id: "period", label: "SHEET / PERIOD", default: false, align: "center", width: 120, get: (r) => r.period },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 165, isMultiline: true, get: (r) => r.remarks }
     ]
   },
 
@@ -16523,14 +17261,14 @@ const WHATSAPP_SHEET_DEFS = {
       let list = (window.db && window.db.getPaymentSheets) ? window.db.getPaymentSheets() : [];
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
 
-      const query = syncWithPage ? (document.getElementById("payment-search-input")?.value || "").toLowerCase().trim() : "";
+      const query = getWhatsAppEffectiveSearch("payment-search-input", syncWithPage);
       const channelFilter = syncWithPage ? (document.getElementById("filter-payment-channel")?.value || "") : "";
       const statusFilter = syncWithPage ? (document.getElementById("filter-payment-status")?.value || "") : "";
       const contractorPageFilter = syncWithPage ? (document.getElementById("filter-payment-contractor")?.value || "").toLowerCase().trim() : "";
       const periodFilter = (typeof getActiveRateApprovalPeriod === "function" ? getActiveRateApprovalPeriod() : (document.getElementById("filter-payment-period")?.value || "")).trim();
 
       const filterParts = [];
-      if (query) filterParts.push(`Search: "${query}"`);
+      if (query) filterParts.push(formatWhatsAppFilterSummary(query));
       if (channelFilter) filterParts.push(`Channel: ${channelFilter}`);
       if (statusFilter) filterParts.push(`Status: ${statusFilter}`);
       if (contractorPageFilter) filterParts.push(`Cont: ${contractorPageFilter}`);
@@ -16547,16 +17285,17 @@ const WHATSAPP_SHEET_DEFS = {
         });
       }
 
-      if (syncWithPage && (query || channelFilter || statusFilter || contractorPageFilter)) {
+      if (query || (syncWithPage && (channelFilter || statusFilter || contractorPageFilter))) {
         list = list.filter(item => {
-          const qMatch = !query ||
-            (item.style_code || "").toLowerCase().includes(query) ||
-            (item.contractor_name || "").toLowerCase().includes(query) ||
-            (item.working || item.category || "").toLowerCase().includes(query) ||
-            (item.remarks_1 || item.remarks || "").toLowerCase().includes(query) ||
-            (item.remarks_2 || item.status_remarks || "").toLowerCase().includes(query) ||
-            (item.target_floor || "").toLowerCase().includes(query) ||
-            (item.period || "").toLowerCase().includes(query);
+          const qMatch = matchesMultiStyleSearch(query, [
+            item.style_code,
+            item.contractor_name,
+            item.working || item.category,
+            item.remarks_1 || item.remarks,
+            item.remarks_2 || item.status_remarks,
+            item.target_floor,
+            item.period
+          ]);
 
           const cMatch = !channelFilter || item.payment_channel === channelFilter;
 
@@ -16590,6 +17329,9 @@ const WHATSAPP_SHEET_DEFS = {
           ? Number(item.base_prod_pcs)
           : ((Number(item.prod_pcs_qty != null ? item.prod_pcs_qty : item.paid_pcs) || 0) + (deduction > 0 && item.base_prod_pcs == null ? deduction : 0));
         const netProd = Math.max(0, baseProd - deduction);
+        const chLabel = item.payment_channel === "dorie"
+          ? "DORIE"
+          : (item.payment_channel === "floor_transfer" ? (item.target_floor || "Floor") : "Stock");
 
         return {
           sr_no: idx + 1,
@@ -16600,10 +17342,13 @@ const WHATSAPP_SHEET_DEFS = {
           cut_qty: rawCut,
           deduction_pcs: deduction,
           prod_pcs_qty: netProd,
+          previous_paid_pcs: Number(item.previous_paid_pcs) || 0,
           carigar_rate: Number(item.carigar_rate) || 0,
           commission: Number(item.commission) || 0,
           rate_total: Number(item.rate_total) || 0,
           remarks: item.remarks_1 || item.remarks || "-",
+          remarks_2: item.remarks_2 || item.status_remarks || "-",
+          payment_channel: chLabel,
           balance_stock: Number(item.balance_from_stock != null ? item.balance_from_stock : item.balance_stock) || 0,
           balance_hemb: Number(item.balance_from_hemb != null ? item.balance_from_hemb : item.balance_hemb) || 0,
           total_balance: Number(item.total_balance != null ? item.total_balance : item.balance_pcs) || 0,
@@ -16615,6 +17360,7 @@ const WHATSAPP_SHEET_DEFS = {
         cut_qty: rows.reduce((s, r) => s + (Number(r.cut_qty) || 0), 0),
         deduction_pcs: rows.reduce((s, r) => s + (Number(r.deduction_pcs) || 0), 0),
         prod_pcs_qty: rows.reduce((s, r) => s + (Number(r.prod_pcs_qty) || 0), 0),
+        previous_paid_pcs: rows.reduce((s, r) => s + (Number(r.previous_paid_pcs) || 0), 0),
         rate_total: rows.reduce((s, r) => s + (Number(r.rate_total) || 0), 0),
         balance_stock: rows.reduce((s, r) => s + (Number(r.balance_stock) || 0), 0),
         balance_hemb: rows.reduce((s, r) => s + (Number(r.balance_hemb) || 0), 0),
@@ -16624,21 +17370,24 @@ const WHATSAPP_SHEET_DEFS = {
       return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "S.NO", default: true, align: "center", width: 50, get: (r) => r.sr_no },
-      { id: "style_code", label: "STYLE NAME", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
-      { id: "working", label: "WORKING", default: true, align: "center", width: 85, get: (r) => r.working },
-      { id: "contractor_name", label: "CONT NAME", default: true, align: "left", width: 125, isContractor: true, get: (r) => r.contractor_name },
-      { id: "rate", label: "FIX RATE", default: true, align: "right", width: 80, isNumeric: true, get: (r) => r.rate },
-      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.cut_qty },
-      { id: "deduction_pcs", label: "KAAT", default: true, align: "right", width: 80, isNumeric: true, get: (r) => r.deduction_pcs },
-      { id: "prod_pcs_qty", label: "PROD PCS", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.prod_pcs_qty },
-      { id: "carigar_rate", label: "CARIGAR", default: false, align: "right", width: 80, isNumeric: true, get: (r) => r.carigar_rate },
-      { id: "commission", label: "COMM", default: false, align: "right", width: 75, isNumeric: true, get: (r) => r.commission },
-      { id: "rate_total", label: "TOTAL (PKR)", default: true, align: "right", width: 105, isNumeric: true, get: (r) => r.rate_total },
-      { id: "balance_stock", label: "BAL STOCK", default: true, align: "right", width: 85, isNumeric: true, isBalance: true, get: (r) => r.balance_stock },
-      { id: "balance_hemb", label: "BAL H-EMB", default: true, align: "right", width: 85, isNumeric: true, isBalance: true, get: (r) => r.balance_hemb },
-      { id: "total_balance", label: "TOTAL BAL", default: true, align: "right", width: 90, isNumeric: true, isBalance: true, get: (r) => r.total_balance },
-      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 120, get: (r) => r.remarks },
+      { id: "sr_no", label: "S.NO", default: true, align: "center", width: 48, get: (r) => r.sr_no },
+      { id: "style_code", label: "STYLE NAME", default: true, align: "left", width: 130, isStyleCode: true, get: (r) => r.style_code },
+      { id: "working", label: "WORKING", default: true, align: "center", width: 82, get: (r) => r.working },
+      { id: "contractor_name", label: "CONT NAME", default: true, align: "left", width: 120, isContractor: true, get: (r) => r.contractor_name },
+      { id: "rate", label: "FIX RATE", default: true, align: "right", width: 75, isNumeric: true, get: (r) => r.rate },
+      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 82, isNumeric: true, get: (r) => r.cut_qty },
+      { id: "deduction_pcs", label: "KAAT", default: true, align: "right", width: 72, isNumeric: true, get: (r) => r.deduction_pcs },
+      { id: "prod_pcs_qty", label: "PROD PCS", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.prod_pcs_qty },
+      { id: "previous_paid_pcs", label: "PREV REC", default: false, align: "right", width: 82, isNumeric: true, get: (r) => r.previous_paid_pcs },
+      { id: "carigar_rate", label: "CARIGAR", default: false, align: "right", width: 75, isNumeric: true, get: (r) => r.carigar_rate },
+      { id: "commission", label: "COMM", default: false, align: "right", width: 72, isNumeric: true, get: (r) => r.commission },
+      { id: "rate_total", label: "TOTAL (PKR)", default: true, align: "right", width: 100, isNumeric: true, get: (r) => r.rate_total },
+      { id: "balance_stock", label: "BAL STOCK", default: true, align: "right", width: 82, isNumeric: true, isBalance: true, get: (r) => r.balance_stock },
+      { id: "balance_hemb", label: "BAL H-EMB", default: true, align: "right", width: 82, isNumeric: true, isBalance: true, get: (r) => r.balance_hemb },
+      { id: "total_balance", label: "TOTAL BAL", default: true, align: "right", width: 85, isNumeric: true, isBalance: true, get: (r) => r.total_balance },
+      { id: "payment_channel", label: "CHANNEL", default: false, align: "center", width: 82, get: (r) => r.payment_channel },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 145, isMultiline: true, get: (r) => r.remarks },
+      { id: "remarks_2", label: "STATUS", default: false, align: "left", width: 120, isMultiline: true, get: (r) => r.remarks_2 },
       { id: "period", label: "TIME PERIOD", default: false, align: "center", width: 115, get: (r) => r.period }
     ]
   },
@@ -16654,46 +17403,48 @@ const WHATSAPP_SHEET_DEFS = {
       const list = (window.db && window.db.getReceivingLogs) ? window.db.getReceivingLogs() : [];
       const set = new Set();
       list.forEach(i => {
-        const cont = (i.contractor_name && i.contractor_name.trim() && i.contractor_name !== "-")
-          ? i.contractor_name.trim()
-          : (window.db && window.db.getContractorForStyle ? window.db.getContractorForStyle(i.style_code, i.category)?.contractor_name : "");
-        if (cont && cont.trim() && cont !== "-") set.add(cont.trim());
+        const cont = resolveLogContractor(i);
+        if (cont && cont !== "-") set.add(cont);
       });
       return Array.from(set).sort();
     },
     getData(contractorFilter = "all") {
       let list = (window.db && window.db.getReceivingLogs) ? window.db.getReceivingLogs() : [];
 
-      // Sort latest first (descending by SR or ID, matching the UI table)
       list = [...list].sort((a, b) => (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0) - (parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0));
 
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
-      const searchQuery = syncWithPage ? (document.getElementById("rec-search-input")?.value || "").toLowerCase().trim() : "";
+      const searchQuery = getWhatsAppEffectiveSearch("rec-search-input", syncWithPage);
       const selectedCat = syncWithPage ? (document.getElementById("filter-rec-category")?.value || "").toLowerCase().trim() : "";
       const selectedCont = syncWithPage ? (document.getElementById("filter-rec-contractor")?.value || "").toLowerCase().trim() : "";
       const dateFromVal = syncWithPage ? (document.getElementById("filter-rec-date-from")?.value || "") : "";
       const dateToVal = syncWithPage ? (document.getElementById("filter-rec-date-to")?.value || "") : "";
 
       const filterParts = [];
-      if (searchQuery) filterParts.push(`Search: "${searchQuery}"`);
+      if (searchQuery) filterParts.push(formatWhatsAppFilterSummary(searchQuery));
       if (selectedCat) filterParts.push(`Cat: ${selectedCat.toUpperCase()}`);
       if (selectedCont) filterParts.push(`Cont: ${selectedCont}`);
       if (dateFromVal) {
         filterParts.push(`Date: ${dateFromVal}${dateToVal && dateToVal !== dateFromVal ? ` to ${dateToVal}` : ""}`);
       }
 
-      if (syncWithPage && (searchQuery || selectedCat || selectedCont || dateFromVal || dateToVal)) {
+      if (searchQuery || (syncWithPage && (selectedCat || selectedCont || dateFromVal || dateToVal))) {
         list = list.filter(item => {
-          const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-          const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-          const challanMatch = (item.challan_rec || "").toLowerCase().includes(searchQuery);
-          const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-          const remarksMatch = (item.remarks || "").toLowerCase().includes(searchQuery);
-          const dateTextMatch = (item.date_receive || "").toLowerCase().includes(searchQuery);
-          const queryPassed = !searchQuery || codeMatch || catMatch || challanMatch || contMatch || remarksMatch || dateTextMatch;
+          const resolvedCont = resolveLogContractor(item);
+          const queryPassed = matchesMultiStyleSearch(searchQuery, [
+            item.style_code,
+            item.category,
+            item.challan_rec,
+            item.contractor_name,
+            resolvedCont,
+            item.remarks,
+            item.date_receive
+          ]);
 
           const catPassed = !selectedCat || (item.category || "").toLowerCase() === selectedCat;
-          const contPassed = !selectedCont || (item.contractor_name || "").toLowerCase() === selectedCont;
+          const contPassed = !selectedCont ||
+            (item.contractor_name || "").toLowerCase() === selectedCont ||
+            resolvedCont.toLowerCase() === selectedCont;
           const datePassed = matchesLogDateFilter(item.date_receive, dateFromVal, dateToVal);
 
           return queryPassed && catPassed && contPassed && datePassed;
@@ -16701,10 +17452,7 @@ const WHATSAPP_SHEET_DEFS = {
       }
 
       const rows = list.map((item, idx) => {
-        const cont = (item.contractor_name && item.contractor_name.trim() && item.contractor_name !== "-")
-          ? item.contractor_name.trim()
-          : (window.db && window.db.getContractorForStyle ? window.db.getContractorForStyle(item.style_code, item.category)?.contractor_name : "") || "-";
-
+        const cont = resolveLogContractor(item) || "-";
         return {
           sr_no: item.sr_no || item.id || (idx + 1),
           date_receive: item.date_receive || item.date_received || "-",
@@ -16740,7 +17488,7 @@ const WHATSAPP_SHEET_DEFS = {
       { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
       { id: "cut_qty", label: "CUT ORDER", default: true, align: "right", width: 95, isNumeric: true, get: (r) => r.cut_qty },
       { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 95, isNumeric: true, get: (r) => r.received_qty },
-      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 140, get: (r) => r.remarks }
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 175, isMultiline: true, get: (r) => r.remarks }
     ]
   },
 
@@ -16755,46 +17503,48 @@ const WHATSAPP_SHEET_DEFS = {
       const list = (window.db && window.db.getDispatchLogs) ? window.db.getDispatchLogs() : [];
       const set = new Set();
       list.forEach(i => {
-        const cont = (i.contractor_name && i.contractor_name.trim() && i.contractor_name !== "-")
-          ? i.contractor_name.trim()
-          : (window.db && window.db.getContractorForStyle ? window.db.getContractorForStyle(i.style_code, i.category)?.contractor_name : "");
-        if (cont && cont.trim() && cont !== "-") set.add(cont.trim());
+        const cont = resolveLogContractor(i);
+        if (cont && cont !== "-") set.add(cont);
       });
       return Array.from(set).sort();
     },
     getData(contractorFilter = "all") {
       let list = (window.db && window.db.getDispatchLogs) ? window.db.getDispatchLogs() : [];
 
-      // Sort latest first (descending by SR or ID, matching the UI table)
       list = [...list].sort((a, b) => (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0) - (parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0));
 
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
-      const searchQuery = syncWithPage ? (document.getElementById("dis-search-input")?.value || "").toLowerCase().trim() : "";
+      const searchQuery = getWhatsAppEffectiveSearch("dis-search-input", syncWithPage);
       const selectedCat = syncWithPage ? (document.getElementById("filter-dis-category")?.value || "").toLowerCase().trim() : "";
       const selectedCont = syncWithPage ? (document.getElementById("filter-dis-contractor")?.value || "").toLowerCase().trim() : "";
       const dateFromVal = syncWithPage ? (document.getElementById("filter-dis-date-from")?.value || "") : "";
       const dateToVal = syncWithPage ? (document.getElementById("filter-dis-date-to")?.value || "") : "";
 
       const filterParts = [];
-      if (searchQuery) filterParts.push(`Search: "${searchQuery}"`);
+      if (searchQuery) filterParts.push(formatWhatsAppFilterSummary(searchQuery));
       if (selectedCat) filterParts.push(`Cat: ${selectedCat.toUpperCase()}`);
       if (selectedCont) filterParts.push(`Cont: ${selectedCont}`);
       if (dateFromVal) {
         filterParts.push(`Date: ${dateFromVal}${dateToVal && dateToVal !== dateFromVal ? ` to ${dateToVal}` : ""}`);
       }
 
-      if (syncWithPage && (searchQuery || selectedCat || selectedCont || dateFromVal || dateToVal)) {
+      if (searchQuery || (syncWithPage && (selectedCat || selectedCont || dateFromVal || dateToVal))) {
         list = list.filter(item => {
-          const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-          const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-          const challanMatch = (item.challan_dis || "").toLowerCase().includes(searchQuery);
-          const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-          const remarksMatch = (item.remarks || "").toLowerCase().includes(searchQuery);
-          const dateTextMatch = (item.date_dispatch || "").toLowerCase().includes(searchQuery);
-          const queryPassed = !searchQuery || codeMatch || catMatch || challanMatch || contMatch || remarksMatch || dateTextMatch;
+          const resolvedCont = resolveLogContractor(item);
+          const queryPassed = matchesMultiStyleSearch(searchQuery, [
+            item.style_code,
+            item.category,
+            item.challan_dis,
+            item.contractor_name,
+            resolvedCont,
+            item.remarks,
+            item.date_dispatch
+          ]);
 
           const catPassed = !selectedCat || (item.category || "").toLowerCase() === selectedCat;
-          const contPassed = !selectedCont || (item.contractor_name || "").toLowerCase() === selectedCont;
+          const contPassed = !selectedCont ||
+            (item.contractor_name || "").toLowerCase() === selectedCont ||
+            resolvedCont.toLowerCase() === selectedCont;
           const datePassed = matchesLogDateFilter(item.date_dispatch, dateFromVal, dateToVal);
 
           return queryPassed && catPassed && contPassed && datePassed;
@@ -16804,10 +17554,7 @@ const WHATSAPP_SHEET_DEFS = {
       const masterList = (window.db && window.db.getMasterInventory) ? window.db.getMasterInventory() : [];
 
       const rows = list.map((item, idx) => {
-        const cont = (item.contractor_name && item.contractor_name.trim() && item.contractor_name !== "-")
-          ? item.contractor_name.trim()
-          : (window.db && window.db.getContractorForStyle ? window.db.getContractorForStyle(item.style_code, item.category)?.contractor_name : "") || "-";
-
+        const cont = resolveLogContractor(item) || "-";
         const mMatch = masterList.find(m =>
           (m.style_code || "").trim().toLowerCase() === (item.style_code || "").trim().toLowerCase() &&
           (m.category || "").trim().toLowerCase() === (item.category || "").trim().toLowerCase()
@@ -16849,7 +17596,7 @@ const WHATSAPP_SHEET_DEFS = {
       { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
       { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.cut_qty },
       { id: "dispatch_qty", label: "DISPATCH QTY", default: true, align: "right", width: 105, isNumeric: true, get: (r) => r.dispatch_qty },
-      { id: "remarks", label: "STATUS / REMARKS", default: true, align: "left", width: 150, get: (r) => r.remarks }
+      { id: "remarks", label: "STATUS / REMARKS", default: true, align: "left", width: 175, isMultiline: true, get: (r) => r.remarks }
     ]
   },
 
@@ -16865,9 +17612,14 @@ const WHATSAPP_SHEET_DEFS = {
     },
     getData() {
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
-      let list = syncWithPage
-        ? getFilteredDesignerSamples().list
-        : (window.db && window.db.getDesignerSamples ? [...window.db.getDesignerSamples()] : []);
+      const waQuery = getWhatsAppEffectiveSearch("ds-search-input", syncWithPage);
+      let list = [];
+      if (syncWithPage) {
+        list = getFilteredDesignerSamples(waQuery).list;
+      } else {
+        list = (window.db && window.db.getDesignerSamples ? [...window.db.getDesignerSamples()] : [])
+          .filter(item => matchesMultiStyleSearch(waQuery, [item.style_code, item.item_type, item.challan_no, item.remarks, item.entry_date]));
+      }
 
       list = [...list].sort((a, b) => (parseInt(b.sr_no, 10) || parseInt(b.id, 10) || 0) - (parseInt(a.sr_no, 10) || parseInt(a.id, 10) || 0));
 
@@ -16879,6 +17631,7 @@ const WHATSAPP_SHEET_DEFS = {
         item_type: item.item_type || "Shirt",
         qty: parseInt(item.qty, 10) || 1,
         stock_status: item.moved_to_stock ? "✅ Moved to Stock" : "⏳ Pending",
+        moved_date: item.moved_date || "-",
         remarks: item.remarks || "Designer Sample"
       }));
 
@@ -16886,17 +17639,20 @@ const WHATSAPP_SHEET_DEFS = {
         qty: rows.reduce((s, r) => s + (Number(r.qty) || 0), 0)
       };
 
-      return { rows, totals, filterDesc: "" };
+      const filterParts = [];
+      if (waQuery) filterParts.push(formatWhatsAppFilterSummary(waQuery));
+      return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
+      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 52, get: (r) => r.sr_no },
       { id: "entry_date", label: "DATE", default: true, align: "center", width: 95, get: (r) => r.entry_date },
       { id: "challan_no", label: "CHALLAN #", default: true, align: "center", width: 95, get: (r) => r.challan_no },
       { id: "style_code", label: "STYLE NO", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
       { id: "item_type", label: "ITEM", default: true, align: "center", width: 90, get: (r) => r.item_type },
-      { id: "qty", label: "QTY", default: true, align: "right", width: 70, isNumeric: true, get: (r) => r.qty },
+      { id: "qty", label: "QTY", default: true, align: "right", width: 68, isNumeric: true, get: (r) => r.qty },
       { id: "stock_status", label: "STOCK STATUS", default: true, align: "center", width: 135, get: (r) => r.stock_status },
-      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 160, get: (r) => r.remarks }
+      { id: "moved_date", label: "MOVED DATE", default: false, align: "center", width: 100, get: (r) => r.moved_date },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 180, isMultiline: true, get: (r) => r.remarks }
     ]
   },
 
@@ -16919,11 +17675,20 @@ const WHATSAPP_SHEET_DEFS = {
     },
     getData(contractorFilter = "all") {
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
+      const waQuery = getWhatsAppEffectiveSearch("ps-search-input", syncWithPage);
       let list = syncWithPage
-        ? getFilteredPendingStyles().list
-        : ((window.db && window.db.getPendingStylesPipeline) ? window.db.getPendingStylesPipeline().filter(r => !r.is_resolved && r.stage !== "resolved") : []);
+        ? getFilteredPendingStyles(waQuery).list
+        : ((window.db && window.db.getPendingStylesPipeline)
+            ? window.db.getPendingStylesPipeline().filter(r =>
+                (!r.is_resolved && r.stage !== "resolved") &&
+                matchesMultiStyleSearch(waQuery, [r.style_code, r.category, r.contractor_name, r.floor, r.ref_date, r.challan_rec, r.remarks])
+              )
+            : []);
 
+      const filterParts = [];
+      if (waQuery) filterParts.push(formatWhatsAppFilterSummary(waQuery));
       if (contractorFilter && contractorFilter !== "all") {
+        filterParts.push(`Contractor: ${contractorFilter}`);
         list = list.filter(item => (item.contractor_name || "").toLowerCase().includes(contractorFilter.toLowerCase()));
       }
 
@@ -16942,6 +17707,8 @@ const WHATSAPP_SHEET_DEFS = {
         category: item.category || "Shirt",
         contractor_name: item.contractor_name || "Unassigned",
         ref_date: item.ref_date || "-",
+        floor: item.floor || "-",
+        challan_rec: item.challan_rec || "-",
         expected_qty: Number(item.expected_qty) || 0,
         received_qty: Number(item.received_qty) || 0,
         dispatch_qty: Number(item.dispatch_qty) || 0,
@@ -16954,19 +17721,121 @@ const WHATSAPP_SHEET_DEFS = {
         dispatch_qty: rows.reduce((s, r) => s + (Number(r.dispatch_qty) || 0), 0)
       };
 
-      return { rows, totals, filterDesc: contractorFilter && contractorFilter !== "all" ? `Contractor: ${contractorFilter}` : "" };
+      return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
-      { id: "stage_label", label: "STAGE", default: true, align: "center", width: 135, get: (r) => r.stage_label },
+      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 52, get: (r) => r.sr_no },
+      { id: "stage_label", label: "STAGE", default: true, align: "center", width: 128, get: (r) => r.stage_label },
       { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
-      { id: "category", label: "CATEGORY", default: true, align: "center", width: 90, get: (r) => r.category },
-      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
-      { id: "ref_date", label: "DATE", default: true, align: "center", width: 100, get: (r) => r.ref_date },
-      { id: "expected_qty", label: "DIST/CUT QTY", default: true, align: "right", width: 95, isNumeric: true, get: (r) => r.expected_qty },
-      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 85, isNumeric: true, get: (r) => r.received_qty },
-      { id: "dispatch_qty", label: "CHALLAN", default: true, align: "right", width: 80, isNumeric: true, isBalance: true, get: (r) => r.dispatch_qty },
-      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 150, get: (r) => r.remarks }
+      { id: "category", label: "CATEGORY", default: true, align: "center", width: 85, get: (r) => r.category },
+      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 125, isContractor: true, get: (r) => r.contractor_name },
+      { id: "ref_date", label: "DATE", default: true, align: "center", width: 95, get: (r) => r.ref_date },
+      { id: "floor", label: "FLOOR", default: false, align: "center", width: 70, get: (r) => r.floor },
+      { id: "challan_rec", label: "CHALLAN #", default: false, align: "center", width: 100, isMultiline: true, get: (r) => r.challan_rec },
+      { id: "expected_qty", label: "DIST/CUT QTY", default: true, align: "right", width: 92, isNumeric: true, get: (r) => r.expected_qty },
+      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 82, isNumeric: true, get: (r) => r.received_qty },
+      { id: "dispatch_qty", label: "CHALLAN", default: true, align: "right", width: 78, isNumeric: true, isBalance: true, get: (r) => r.dispatch_qty },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 175, isMultiline: true, get: (r) => r.remarks }
+    ]
+  },
+
+  wages: {
+    id: "wages",
+    title: "WAGES & COMMISSION DETAILED SHEET",
+    subtitle: "Contractor Wages, Cariger Amount, Commission & Deductions",
+    getDatePeriod() {
+      if (typeof getActiveWagesPeriod === "function") {
+        const p = getActiveWagesPeriod();
+        if (p) return p;
+      }
+      return new Date().toLocaleDateString("en-GB");
+    },
+    getContractors() {
+      const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+      const summaryList = (window.db && window.db.getAllContractorsWagesSummary)
+        ? window.db.getAllContractorsWagesSummary(period)
+        : [];
+      return summaryList.map(c => c.contractor_name).filter(Boolean).sort();
+    },
+    getData(contractorFilter = "all") {
+      const period = (typeof getActiveWagesPeriod === "function" ? getActiveWagesPeriod() : "") || "";
+      const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
+      const searchQuery = getWhatsAppEffectiveSearch("wages-search-input", syncWithPage);
+
+      const filterParts = [];
+      if (searchQuery) filterParts.push(formatWhatsAppFilterSummary(searchQuery));
+
+      let targetCont = "";
+      if (contractorFilter && contractorFilter !== "all") {
+        targetCont = contractorFilter;
+        filterParts.push(`Contractor: ${targetCont}`);
+      } else if (typeof _wagesActiveSubTab === "string" && _wagesActiveSubTab.startsWith("contractor:")) {
+        targetCont = _wagesActiveSubTab.slice("contractor:".length);
+        filterParts.push(`Contractor: ${targetCont}`);
+      }
+
+      const splitRowsPeriod = window.db?.getContractorPaySplits ? window.db.getContractorPaySplits(period, "all") : [];
+      let sourceRows = targetCont
+        ? (window.db?.getContractorPaySplits ? window.db.getContractorPaySplits(period, targetCont) : [])
+        : splitRowsPeriod;
+
+      if (searchQuery) {
+        sourceRows = sourceRows.filter(r => matchesMultiStyleSearch(searchQuery, [
+          r.style_code, r.category, r.contractor_name, r.remarks
+        ]));
+      }
+
+      const rows = sourceRows.map((r, i) => {
+        const m = window.db?.computeContractorPayRowMetrics
+          ? window.db.computeContractorPayRowMetrics(r, splitRowsPeriod)
+          : {};
+        return {
+          sr_no: i + 1,
+          style_code: r.style_code || "",
+          category: r.category || "SHIRT",
+          contractor_name: r.contractor_name || targetCont || "-",
+          cutting_qty: Number(m.cuttingQty) || 0,
+          pcs_qty: Number(m.pcsQty) || 0,
+          contractor_rate: Number(m.contractorRate) || 0,
+          karigar_rate: Number(m.karigarRate) || 0,
+          commission_pc: Number((m.commPerPc || 0).toFixed(2)),
+          commission_total: Math.round(Number(m.commissionTotalRaw) || 0),
+          cariger_amount: Math.round(Number(m.carigerAmount) || 0),
+          other_rec_pcs: Number(m.otherRecPcs) || 0,
+          deduction_pcs: Number(m.deductionPcs) || 0,
+          balance_pcs: Number(m.balancePcs) || 0,
+          remarks: r.remarks || "-"
+        };
+      });
+
+      const totals = {
+        cutting_qty: rows.reduce((s, r) => s + (Number(r.cutting_qty) || 0), 0),
+        pcs_qty: rows.reduce((s, r) => s + (Number(r.pcs_qty) || 0), 0),
+        commission_total: rows.reduce((s, r) => s + (Number(r.commission_total) || 0), 0),
+        cariger_amount: rows.reduce((s, r) => s + (Number(r.cariger_amount) || 0), 0),
+        other_rec_pcs: rows.reduce((s, r) => s + (Number(r.other_rec_pcs) || 0), 0),
+        deduction_pcs: rows.reduce((s, r) => s + (Number(r.deduction_pcs) || 0), 0),
+        balance_pcs: rows.reduce((s, r) => s + (Number(r.balance_pcs) || 0), 0)
+      };
+
+      return { rows, totals, filterDesc: filterParts.join(" • ") };
+    },
+    columns: [
+      { id: "sr_no", label: "SR.NO", default: true, align: "center", width: 48, get: (r) => r.sr_no },
+      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 130, isStyleCode: true, get: (r) => r.style_code },
+      { id: "category", label: "CATEGORY", default: true, align: "center", width: 80, get: (r) => r.category },
+      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 115, isContractor: true, get: (r) => r.contractor_name },
+      { id: "cutting_qty", label: "CUTTING", default: true, align: "right", width: 78, isNumeric: true, get: (r) => r.cutting_qty },
+      { id: "pcs_qty", label: "PCS QTY", default: true, align: "right", width: 78, isNumeric: true, get: (r) => r.pcs_qty },
+      { id: "contractor_rate", label: "CONT RATE", default: false, align: "right", width: 82, isNumeric: true, get: (r) => r.contractor_rate },
+      { id: "karigar_rate", label: "KAR RATE", default: true, align: "right", width: 78, isNumeric: true, get: (r) => r.karigar_rate },
+      { id: "commission_pc", label: "COMM/PC", default: false, align: "right", width: 75, isNumeric: true, get: (r) => r.commission_pc },
+      { id: "commission_total", label: "COMM AMT", default: true, align: "right", width: 92, isNumeric: true, get: (r) => r.commission_total },
+      { id: "cariger_amount", label: "CARIGER AMT", default: true, align: "right", width: 98, isNumeric: true, get: (r) => r.cariger_amount },
+      { id: "other_rec_pcs", label: "OTHER REC", default: false, align: "right", width: 80, isNumeric: true, get: (r) => r.other_rec_pcs },
+      { id: "deduction_pcs", label: "DEDUCTION", default: true, align: "right", width: 82, isNumeric: true, get: (r) => r.deduction_pcs },
+      { id: "balance_pcs", label: "BALANCE", default: true, align: "right", width: 80, isNumeric: true, isBalance: true, get: (r) => r.balance_pcs },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 175, isMultiline: true, get: (r) => r.remarks }
     ]
   },
 
@@ -16981,64 +17850,59 @@ const WHATSAPP_SHEET_DEFS = {
       const list = (window.db && window.db.getMasterInventory) ? window.db.getMasterInventory() : [];
       const set = new Set();
       list.forEach(i => {
-        const name = i.contractor_name || "";
-        if (name && name.trim() && name !== "-") set.add(name.trim());
+        const name = resolveLogContractor(i);
+        if (name && name !== "-") set.add(name);
       });
       return Array.from(set).sort();
     },
     getData(contractorFilter = "all") {
-      let list = (window.db && window.db.getMasterInventory) ? window.db.getMasterInventory() : [];
       const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
-
-      const searchQuery = syncWithPage ? (document.getElementById("master-search-input")?.value || "").toLowerCase().trim() : "";
-      const selectedContractor = syncWithPage ? (document.getElementById("filter-contractor")?.value || "").toLowerCase().trim() : "";
-      const selectedCategory = syncWithPage ? (document.getElementById("filter-category")?.value || "").toLowerCase().trim() : "";
+      const searchQuery = getWhatsAppEffectiveSearch("master-search-input", syncWithPage);
+      const selectedContractor = syncWithPage ? (document.getElementById("filter-contractor")?.value || "").trim() : "";
+      const selectedCategory = syncWithPage ? (document.getElementById("filter-category")?.value || "").trim() : "";
       const selectedBalance = syncWithPage ? (document.getElementById("filter-balance-status")?.value || "").trim() : "";
+      const selectedDeadline = syncWithPage ? (document.getElementById("filter-master-deadline")?.value || "").trim() : "";
 
       const filterParts = [];
-      if (searchQuery) filterParts.push(`Search: "${searchQuery}"`);
+      if (searchQuery) filterParts.push(formatWhatsAppFilterSummary(searchQuery));
       if (selectedContractor) filterParts.push(`Cont: ${selectedContractor}`);
       if (selectedCategory) filterParts.push(`Cat: ${selectedCategory.toUpperCase()}`);
       if (selectedBalance) filterParts.push(`Bal: ${selectedBalance}`);
+      if (selectedDeadline) filterParts.push(`Deadline: ${selectedDeadline}`);
 
-      if (syncWithPage && (searchQuery || selectedContractor || selectedCategory || selectedBalance)) {
-        list = list.filter(item => {
-          const codeMatch = (item.style_code || "").toLowerCase().includes(searchQuery);
-          const catMatch = (item.category || "").toLowerCase().includes(searchQuery);
-          const contMatch = (item.contractor_name || "").toLowerCase().includes(searchQuery);
-          const challanRecMatch = (item.challan_rec || "").toLowerCase().includes(searchQuery);
-          const challanDisMatch = (item.challan_dis || "").toLowerCase().includes(searchQuery);
-          const dateRecMatch = (item.date_receive || "").toLowerCase().includes(searchQuery);
-          const dateDisMatch = (item.date_dispatch || "").toLowerCase().includes(searchQuery);
-          const queryPassed = !searchQuery || codeMatch || catMatch || contMatch || challanRecMatch || challanDisMatch || dateRecMatch || dateDisMatch;
-
-          const contractorPassed = !selectedContractor || (item.contractor_name || "").toLowerCase() === selectedContractor;
-          const categoryPassed = !selectedCategory || (item.category || "").toLowerCase() === selectedCategory;
-
-          let balancePassed = true;
-          if (selectedBalance === "pending_hemb") balancePassed = item.balance_from_hemb > 0;
-          if (selectedBalance === "pending_stock") balancePassed = item.balance_from_stock > 0;
-          if (selectedBalance === "completed") balancePassed = item.balance_from_hemb === 0 && item.balance_from_stock === 0;
-
-          return queryPassed && contractorPassed && categoryPassed && balancePassed;
-        });
-      }
+      let list = getFilteredMasterInventory({
+        searchQuery,
+        selectedContractor,
+        selectedCategory,
+        selectedBalance,
+        selectedDeadline
+      });
 
       if (contractorFilter && contractorFilter !== "all") {
         filterParts.push(`Contractor: ${contractorFilter}`);
-        list = list.filter(item => (item.contractor_name || "").toLowerCase() === contractorFilter.toLowerCase());
+        list = list.filter(item => {
+          const cont = resolveLogContractor(item);
+          return cont.toLowerCase() === contractorFilter.toLowerCase() ||
+            (item.contractor_name || "").toLowerCase() === contractorFilter.toLowerCase();
+        });
       }
 
       const rows = list.map((item, idx) => ({
         sr_no: item.sr_no || (idx + 1),
         style_code: item.style_code || "",
         category: item.category || "SHIRT",
-        contractor_name: item.contractor_name || "-",
+        contractor_name: resolveLogContractor(item) || "-",
         cut_qty: Number(item.cut_qty) || 0,
         received_qty: Number(item.received_qty) || 0,
         balance_from_stock: Number(item.balance_from_stock) || 0,
+        date_receive: item.date_receive || "-",
+        challan_rec: item.challan_rec || "-",
         dispatch_from_hemb: Number(item.dispatch_from_hemb) || 0,
         balance_from_hemb: Number(item.balance_from_hemb) || 0,
+        total_balance: Number(item.total_balance) || ((Number(item.balance_from_stock) || 0) + (Number(item.balance_from_hemb) || 0)),
+        date_dispatch: item.date_dispatch || "-",
+        challan_dis: item.challan_dis || "-",
+        target_date: item.target_date || "-",
         status: item.status || "ACTIVE",
         remarks: item.remarks || "-"
       }));
@@ -17046,25 +17910,32 @@ const WHATSAPP_SHEET_DEFS = {
       const totals = {
         cut_qty: rows.reduce((s, r) => s + (Number(r.cut_qty) || 0), 0),
         received_qty: rows.reduce((s, r) => s + (Number(r.received_qty) || 0), 0),
-        balance_stock: rows.reduce((s, r) => s + (Number(r.balance_stock) || 0), 0),
-        dispatch_hemb: rows.reduce((s, r) => s + (Number(r.dispatch_hemb) || 0), 0),
-        balance_hemb: rows.reduce((s, r) => s + (Number(r.balance_hemb) || 0), 0)
+        balance_from_stock: rows.reduce((s, r) => s + (Number(r.balance_from_stock) || 0), 0),
+        dispatch_from_hemb: rows.reduce((s, r) => s + (Number(r.dispatch_from_hemb) || 0), 0),
+        balance_from_hemb: rows.reduce((s, r) => s + (Number(r.balance_from_hemb) || 0), 0),
+        total_balance: rows.reduce((s, r) => s + (Number(r.total_balance) || 0), 0)
       };
 
       return { rows, totals, filterDesc: filterParts.join(" • ") };
     },
     columns: [
-      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 55, get: (r) => r.sr_no },
-      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 140, isStyleCode: true, get: (r) => r.style_code },
-      { id: "category", label: "CATEGORY", default: true, align: "center", width: 95, get: (r) => r.category },
-      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 130, isContractor: true, get: (r) => r.contractor_name },
-      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.cut_qty },
-      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 90, isNumeric: true, get: (r) => r.received_qty },
-      { id: "balance_from_stock", label: "BAL STOCK", default: true, align: "right", width: 95, isNumeric: true, isBalance: true, get: (r) => r.balance_from_stock },
-      { id: "dispatch_from_hemb", label: "DISPATCH H-EMB", default: true, align: "right", width: 115, isNumeric: true, get: (r) => r.dispatch_from_hemb },
-      { id: "balance_from_hemb", label: "BAL H-EMB", default: true, align: "right", width: 95, isNumeric: true, isBalance: true, get: (r) => r.balance_from_hemb },
-      { id: "status", label: "STATUS", default: false, align: "center", width: 85, get: (r) => r.status },
-      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 150, get: (r) => r.remarks }
+      { id: "sr_no", label: "SR NO", default: true, align: "center", width: 50, get: (r) => r.sr_no },
+      { id: "style_code", label: "STYLE CODE", default: true, align: "left", width: 135, isStyleCode: true, get: (r) => r.style_code },
+      { id: "category", label: "CATEGORY", default: true, align: "center", width: 85, get: (r) => r.category },
+      { id: "contractor_name", label: "CONTRACTOR", default: true, align: "left", width: 120, isContractor: true, get: (r) => r.contractor_name },
+      { id: "cut_qty", label: "CUT QTY", default: true, align: "right", width: 82, isNumeric: true, get: (r) => r.cut_qty },
+      { id: "received_qty", label: "REC QTY", default: true, align: "right", width: 82, isNumeric: true, get: (r) => r.received_qty },
+      { id: "balance_from_stock", label: "BAL STOCK", default: true, align: "right", width: 88, isNumeric: true, isBalance: true, get: (r) => r.balance_from_stock },
+      { id: "date_receive", label: "DATE REC", default: false, align: "center", width: 108, isMultiline: true, get: (r) => r.date_receive },
+      { id: "challan_rec", label: "CHALLAN REC", default: false, align: "center", width: 108, isMultiline: true, get: (r) => r.challan_rec },
+      { id: "dispatch_from_hemb", label: "DISPATCH H-EMB", default: true, align: "right", width: 100, isNumeric: true, get: (r) => r.dispatch_from_hemb },
+      { id: "balance_from_hemb", label: "BAL H-EMB", default: true, align: "right", width: 88, isNumeric: true, isBalance: true, get: (r) => r.balance_from_hemb },
+      { id: "total_balance", label: "TOTAL BAL", default: true, align: "right", width: 88, isNumeric: true, isBalance: true, get: (r) => r.total_balance },
+      { id: "date_dispatch", label: "DATE DIS", default: false, align: "center", width: 108, isMultiline: true, get: (r) => r.date_dispatch },
+      { id: "challan_dis", label: "CHALLAN DIS", default: false, align: "center", width: 108, isMultiline: true, get: (r) => r.challan_dis },
+      { id: "target_date", label: "DUE DATE", default: false, align: "center", width: 92, get: (r) => r.target_date },
+      { id: "status", label: "STATUS", default: false, align: "center", width: 80, get: (r) => r.status },
+      { id: "remarks", label: "REMARKS", default: true, align: "left", width: 165, isMultiline: true, get: (r) => r.remarks }
     ]
   }
 };
@@ -17197,8 +18068,32 @@ function initWhatsAppTableController() {
   });
 
   // Active table filter sync toggle
-  document.getElementById("whatsapp-sync-filters-toggle")?.addEventListener("change", () => {
+  document.getElementById("whatsapp-sync-filters-toggle")?.addEventListener("change", (e) => {
+    const waInput = document.getElementById("whatsapp-multistyle-input");
+    const cfg = MULTI_STYLE_TABLE_CONFIGS[currentWhatsAppSheet];
+    if (waInput) {
+      waInput.value = (e.target.checked && cfg)
+        ? (document.getElementById(cfg.inputId)?.value || "")
+        : "";
+    }
     renderWhatsAppTableImage();
+  });
+
+  // Live Multi-Style input directly inside WhatsApp Modal
+  const waStyleInput = document.getElementById("whatsapp-multistyle-input");
+  if (waStyleInput) {
+    waStyleInput.addEventListener("input", debounce(() => {
+      renderWhatsAppTableImage();
+    }, 120));
+  }
+
+  document.getElementById("btn-whatsapp-clear-styles")?.addEventListener("click", () => {
+    if (waStyleInput) waStyleInput.value = "";
+    renderWhatsAppTableImage();
+  });
+
+  document.getElementById("btn-whatsapp-pick-styles")?.addEventListener("click", () => {
+    openMultiStyleFilterModal(currentWhatsAppSheet || "master", "whatsapp");
   });
 
   // Fit to screen / 100% Zoom toggle
@@ -17223,16 +18118,13 @@ function initWhatsAppTableController() {
   document.getElementById("btn-studio-whatsapp-image")?.addEventListener("click", () => {
     if (typeof closeModal === "function") closeModal("modal-print-studio");
     const active = (typeof printStudioActiveSheet !== "undefined" && printStudioActiveSheet) ? printStudioActiveSheet : "daily";
-    if (active.startsWith("wages_") && typeof exportContractorWagesWhatsAppImage === "function") {
-      exportContractorWagesWhatsAppImage();
-      return;
-    }
-    openWhatsAppTableImageModal(active);
+    openWhatsAppTableImageModal(active.startsWith("wages_") ? "wages" : active);
   });
 }
 
-function openWhatsAppTableImageModal(sheetKey = "daily") {
+function openWhatsAppTableImageModal(sheetKey = "daily", opts = {}) {
   initWhatsAppTableController();
+  initMultiStyleFilterController();
 
   // Reset zoom toggle UI state to match default fit-to-screen
   const viewport = document.getElementById("whatsapp-preview-viewport");
@@ -17248,19 +18140,32 @@ function openWhatsAppTableImageModal(sheetKey = "daily") {
   const syncToggle = document.getElementById("whatsapp-sync-filters-toggle");
   if (syncToggle) syncToggle.checked = true;
 
-  switchWhatsAppSheet(sheetKey);
+  switchWhatsAppSheet(sheetKey, opts);
   if (typeof openModal === "function") {
     openModal("modal-whatsapp-table-image");
   }
 }
 
-function switchWhatsAppSheet(sheetKey) {
+function switchWhatsAppSheet(sheetKey, opts = {}) {
   if (!WHATSAPP_SHEET_DEFS[sheetKey]) sheetKey = "daily";
   currentWhatsAppSheet = sheetKey;
   currentWhatsAppContractor = "all";
 
   const sheetSelect = document.getElementById("whatsapp-sheet-select");
   if (sheetSelect) sheetSelect.value = sheetKey;
+
+  const waStyleInput = document.getElementById("whatsapp-multistyle-input");
+  const syncWithPage = Boolean(document.getElementById("whatsapp-sync-filters-toggle")?.checked !== false);
+  const cfg = MULTI_STYLE_TABLE_CONFIGS[sheetKey];
+  if (waStyleInput) {
+    if (opts && opts.presetStyleQuery !== undefined) {
+      waStyleInput.value = opts.presetStyleQuery;
+    } else if (syncWithPage && cfg) {
+      waStyleInput.value = document.getElementById(cfg.inputId)?.value || "";
+    } else {
+      waStyleInput.value = "";
+    }
+  }
 
   populateWhatsAppContractorDropdown(sheetKey);
   renderWhatsAppColumnCheckboxes(sheetKey);
@@ -17323,6 +18228,73 @@ function getActiveWhatsAppSelectedColIds() {
   return Array.from(cbs).map(cb => cb.getAttribute("data-col-id"));
 }
 
+function wrapCanvasText(ctx, text, maxWidth, maxLines = 4) {
+  const raw = String(text != null ? text : "-");
+  if (maxWidth <= 8) return [raw];
+
+  const paragraphs = raw.split(/\r?\n/);
+  const lines = [];
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+    const para = paragraphs[pIdx].trim();
+    if (!para) {
+      if (lines.length < maxLines) lines.push("-");
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let curLine = "";
+    for (let wIdx = 0; wIdx < words.length; wIdx++) {
+      let word = words[wIdx];
+      // Split overly long unspaced tokens (e.g. "260683/260682/260681")
+      if (ctx.measureText(word).width > maxWidth) {
+        if (curLine) {
+          lines.push(curLine);
+          curLine = "";
+        }
+        let chunk = "";
+        for (const ch of word) {
+          if (ctx.measureText(chunk + ch).width > maxWidth && chunk) {
+            lines.push(chunk);
+            chunk = ch;
+            if (lines.length >= maxLines) break;
+          } else {
+            chunk += ch;
+          }
+        }
+        curLine = chunk;
+        if (lines.length >= maxLines) break;
+        continue;
+      }
+
+      const candidate = curLine ? `${curLine} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        curLine = candidate;
+      } else {
+        if (curLine) lines.push(curLine);
+        curLine = word;
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (curLine && lines.length < maxLines) {
+      lines.push(curLine);
+    }
+    if (lines.length >= maxLines) break;
+  }
+
+  if (lines.length === 0) return [raw];
+  if (lines.length > maxLines) lines.length = maxLines;
+  // Ellipsis on last line only if overflowed
+  const joinedLen = lines.join(" ").length;
+  if (lines.length === maxLines && raw.length > joinedLen + 2) {
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && ctx.measureText(last + "…").width > maxWidth) {
+      last = last.slice(0, -1);
+    }
+    lines[maxLines - 1] = last + "…";
+  }
+  return lines;
+}
+
 function renderWhatsAppTableImage() {
   const canvas = document.getElementById("whatsapp-table-canvas");
   const badge = document.getElementById("whatsapp-preview-badge");
@@ -17367,35 +18339,65 @@ function renderWhatsAppTableImage() {
   }
 
   // ------------------------------------------------------------------
-  // Layout Dimensions & Sizing
+  // Layout Dimensions, Detailed Wrapping & Safe Retina Scaling
   // ------------------------------------------------------------------
-  const SCALE = 2; // Ultra HD Retina
   const PADDING_X = 24;
-  const HEADER_HEIGHT = 98;
-  const TABLE_HEADER_HEIGHT = 38;
-  const ROW_HEIGHT = 34;
-  const TOTAL_HEIGHT = (includeTotals && rows.length > 0) ? 38 : 0;
+  const HEADER_HEIGHT = 102;
+  const TABLE_HEADER_HEIGHT = 40;
+  const BASE_ROW_HEIGHT = 34;
+  const LINE_HEIGHT = 15;
+  const TOTAL_HEIGHT = (includeTotals && rows.length > 0) ? 40 : 0;
   const FOOTER_HEIGHT = 32;
 
-  // Calculate dynamic column widths proportionally
   const baseColWidths = activeCols.map(c => c.width || 100);
   const totalBaseWidth = baseColWidths.reduce((a, b) => a + b, 0);
 
-  // Target minimum table width for crisp reading
-  const targetTableWidth = Math.max(900, Math.min(1400, totalBaseWidth + 100));
+  // Expanded width ceiling (up to 2050px) so all Detailed columns fit cleanly
+  const targetTableWidth = Math.max(960, Math.min(2050, totalBaseWidth + 60));
   const colWidths = baseColWidths.map(w => Math.round((w / totalBaseWidth) * targetTableWidth));
   const actualTableWidth = colWidths.reduce((a, b) => a + b, 0);
 
+  const ctx = canvas.getContext("2d");
+
+  // Pre-compute multi-line cell text and dynamic row heights for Detailed output
+  const rowLayouts = rows.map(row => {
+    let maxLinesInRow = 1;
+    const cellCells = activeCols.map((col, cIdx) => {
+      const colW = colWidths[cIdx];
+      const rawVal = col.get(row);
+      const isNum = Boolean(col.isNumeric);
+      const numVal = isNum ? (Number(rawVal) || 0) : 0;
+      const isBalHighlight = Boolean(col.isBalance) && numVal > 0;
+      const displayStr = isNum ? numVal.toLocaleString("en-US") : String(rawVal != null ? rawVal : "-");
+
+      let lines = [displayStr];
+      if (!isNum && (col.isMultiline || displayStr.includes("\n") || displayStr.length > 18)) {
+        ctx.font = col.isStyleCode
+          ? "bold 11.5px Inter, sans-serif"
+          : (col.isContractor ? "bold 11px Inter, sans-serif" : "500 11px Inter, sans-serif");
+        lines = wrapCanvasText(ctx, displayStr, Math.max(24, colW - 16), 4);
+      }
+      if (lines.length > maxLinesInRow) maxLinesInRow = lines.length;
+      return { col, colW, isNum, numVal, isBalHighlight, displayStr, lines };
+    });
+    const height = Math.max(BASE_ROW_HEIGHT, (maxLinesInRow * LINE_HEIGHT) + 18);
+    return { height, cellCells };
+  });
+
   const logicalWidth = actualTableWidth + (PADDING_X * 2);
-  const effectiveRowsHeight = Math.max(rows.length * ROW_HEIGHT, rows.length === 0 ? 60 : 0);
-  const logicalHeight = HEADER_HEIGHT + TABLE_HEADER_HEIGHT + effectiveRowsHeight + TOTAL_HEIGHT + FOOTER_HEIGHT + 16;
+  const effectiveRowsHeight = rows.length === 0
+    ? 60
+    : rowLayouts.reduce((s, r) => s + r.height, 0);
+  const logicalHeight = HEADER_HEIGHT + TABLE_HEADER_HEIGHT + effectiveRowsHeight + TOTAL_HEIGHT + FOOTER_HEIGHT + 20;
+
+  // Dynamic SCALE prevents browser canvas OOM/null toBlob on huge tables
+  const SCALE = logicalHeight > 11000 ? 1 : (logicalHeight > 5500 ? 1.5 : 2);
 
   canvas.width = Math.round(logicalWidth * SCALE);
   canvas.height = Math.round(logicalHeight * SCALE);
   canvas.style.width = `${logicalWidth}px`;
   canvas.style.height = `${logicalHeight}px`;
 
-  const ctx = canvas.getContext("2d");
   ctx.save();
   ctx.scale(SCALE, SCALE);
 
@@ -17413,7 +18415,6 @@ function renderWhatsAppTableImage() {
   ctx.fillStyle = bannerGrad;
   ctx.fillRect(0, 0, logicalWidth, HEADER_HEIGHT);
 
-  // Decorative Accent Bar
   const accentGrad = ctx.createLinearGradient(0, 0, logicalWidth, 0);
   accentGrad.addColorStop(0, "#25d366");
   accentGrad.addColorStop(0.5, "#38bdf8");
@@ -17421,43 +18422,37 @@ function renderWhatsAppTableImage() {
   ctx.fillStyle = accentGrad;
   ctx.fillRect(0, HEADER_HEIGHT - 3.5, logicalWidth, 3.5);
 
-  // Brand Name
   ctx.fillStyle = "#94a3b8";
   ctx.font = "bold 10px Inter, -apple-system, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("HAMZA FLOW  •  HAND EMBROIDERY PRODUCTION SUITE", PADDING_X, 22);
+  ctx.fillText("HAMZA FLOW  •  HAND EMBROIDERY PRODUCTION SUITE  •  DETAILED REPORT", PADDING_X, 22);
 
-  // Sheet Title
   ctx.fillStyle = "#ffffff";
   ctx.font = "800 17px Inter, -apple-system, sans-serif";
-  ctx.fillText(def.title, PADDING_X, 45);
+  ctx.fillText(def.title, PADDING_X, 46);
 
-  // Subtitle & Badges
   ctx.font = "600 11px Inter, -apple-system, sans-serif";
+  const dateBadgeWidth = drawCanvasBadge(ctx, `📅 ${datePeriodStr}`, PADDING_X, 72, "#38bdf8", "rgba(56, 189, 248, 0.18)");
 
-  // Date Badge
-  const dateBadgeWidth = drawCanvasBadge(ctx, `📅 ${datePeriodStr}`, PADDING_X, 70, "#38bdf8", "rgba(56, 189, 248, 0.18)");
-
-  // Contractor / Filter Badge
-  const contText = currentWhatsAppContractor !== "all"
-    ? `👤 Contractor: ${currentWhatsAppContractor}`
-    : (filterDesc ? `🔍 Filter: ${filterDesc}` : "👥 All Contractors (Whole Sheet)");
+  let contText = currentWhatsAppContractor !== "all"
+    ? `👤 ${currentWhatsAppContractor}${filterDesc ? ` • ${filterDesc}` : ""}`
+    : (filterDesc ? `🎯 ${filterDesc}` : "👥 All Contractors (Whole Sheet)");
+  if (contText.length > 92) contText = contText.slice(0, 89) + "…";
   const badgeX = PADDING_X + dateBadgeWidth + 10;
-  drawCanvasBadge(ctx, contText, badgeX, 70, "#25d366", "rgba(37, 211, 102, 0.18)");
+  drawCanvasBadge(ctx, contText, badgeX, 72, "#25d366", "rgba(37, 211, 102, 0.18)");
 
-  // Record Count Badge (Right aligned)
   const countText = filterDesc
-    ? `🔍 Filtered: ${rows.length} rows`
+    ? `🎯 Filtered: ${rows.length} rows`
     : `📦 All Records: ${rows.length}`;
   ctx.fillStyle = filterDesc ? "#38bdf8" : "#cbd5e1";
   ctx.font = "bold 11.5px Inter, -apple-system, sans-serif";
   ctx.textAlign = "right";
-  ctx.fillText(countText, logicalWidth - PADDING_X, 45);
+  ctx.fillText(countText, logicalWidth - PADDING_X, 46);
 
   const timeStr = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
   ctx.fillStyle = "#64748b";
   ctx.font = "600 10.5px Inter, -apple-system, sans-serif";
-  ctx.fillText(`Generated: ${timeStr}`, logicalWidth - PADDING_X, 70);
+  ctx.fillText(`Generated: ${timeStr}`, logicalWidth - PADDING_X, 72);
 
   // ------------------------------------------------------------------
   // 2. TABLE HEADER ROW
@@ -17487,7 +18482,7 @@ function renderWhatsAppTableImage() {
     }
 
     ctx.fillStyle = "#ffffff";
-    drawTextWithTruncate(ctx, col.label, textX, curY + 23, colW - 16, col.align);
+    drawTextWithTruncate(ctx, col.label, textX, curY + 24, colW - 14, col.align);
     curX += colW;
   });
 
@@ -17503,46 +18498,33 @@ function renderWhatsAppTableImage() {
     ctx.fillStyle = "#64748b";
     ctx.font = "italic 12px Inter, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("No table records match active search or filters.", PADDING_X + (actualTableWidth / 2), curY + 35);
+    ctx.fillText("No table records match active search or multi-style filter.", PADDING_X + (actualTableWidth / 2), curY + 35);
     curY += 60;
   }
 
   // ------------------------------------------------------------------
-  // 3. DATA ROWS (Zebra Striping & Balance Highlights)
+  // 3. DATA ROWS (Zebra Striping, Balance Highlights & Multi-line Wrapping)
   // ------------------------------------------------------------------
-  rows.forEach((row, rIdx) => {
+  rowLayouts.forEach((layout, rIdx) => {
+    const rowH = layout.height;
     const isEven = rIdx % 2 === 0;
     const rowBg = isEven ? "#ffffff" : "#f8fafc";
 
     ctx.fillStyle = rowBg;
-    ctx.fillRect(PADDING_X, curY, actualTableWidth, ROW_HEIGHT);
+    ctx.fillRect(PADDING_X, curY, actualTableWidth, rowH);
 
     curX = PADDING_X;
-    activeCols.forEach((col, cIdx) => {
-      const colW = colWidths[cIdx];
-      const rawVal = col.get(row, rIdx);
-      const isNum = Boolean(col.isNumeric);
-      const numVal = isNum ? (Number(rawVal) || 0) : 0;
-      const isBalHighlight = Boolean(col.isBalance) && numVal > 0;
+    layout.cellCells.forEach(cell => {
+      const { col, colW, isNum, isBalHighlight, lines } = cell;
 
-      // Highlight cell if pending balance > 0
       if (isBalHighlight) {
-        ctx.fillStyle = "#ffe4e6"; // soft rose
-        ctx.fillRect(curX, curY, colW, ROW_HEIGHT);
+        ctx.fillStyle = "#ffe4e6";
+        ctx.fillRect(curX, curY, colW, rowH);
       }
 
-      // Border
       ctx.strokeStyle = "#e2e8f0";
       ctx.lineWidth = 1;
-      ctx.strokeRect(curX, curY, colW, ROW_HEIGHT);
-
-      // Text Formatting
-      let displayStr = "";
-      if (isNum) {
-        displayStr = numVal.toLocaleString("en-US");
-      } else {
-        displayStr = String(rawVal != null ? rawVal : "-");
-      }
+      ctx.strokeRect(curX, curY, colW, rowH);
 
       let textX = curX + (colW / 2);
       ctx.textAlign = "center";
@@ -17554,15 +18536,14 @@ function renderWhatsAppTableImage() {
         ctx.textAlign = "right";
       }
 
-      // Font & Color Selection
       if (isBalHighlight) {
-        ctx.fillStyle = "#e11d48"; // vibrant red/rose
+        ctx.fillStyle = "#e11d48";
         ctx.font = "bold 11px Inter, sans-serif";
       } else if (col.isStyleCode) {
-        ctx.fillStyle = "#0284c7"; // blue
+        ctx.fillStyle = "#0284c7";
         ctx.font = "bold 11.5px Inter, sans-serif";
       } else if (col.isContractor) {
-        ctx.fillStyle = "#0f172a"; // dark bold
+        ctx.fillStyle = "#0f172a";
         ctx.font = "bold 11px Inter, sans-serif";
       } else if (isNum) {
         ctx.fillStyle = "#0f172a";
@@ -17572,11 +18553,16 @@ function renderWhatsAppTableImage() {
         ctx.font = "500 11px Inter, sans-serif";
       }
 
-      drawTextWithTruncate(ctx, displayStr, textX, curY + 21, colW - 14, col.align);
+      const blockHeight = (lines.length - 1) * LINE_HEIGHT;
+      const startY = curY + (rowH / 2) - (blockHeight / 2) + 4;
+      lines.forEach((lineStr, lIdx) => {
+        drawTextWithTruncate(ctx, lineStr, textX, startY + (lIdx * LINE_HEIGHT), colW - 14, col.align);
+      });
+
       curX += colW;
     });
 
-    curY += ROW_HEIGHT;
+    curY += rowH;
   });
 
   // ------------------------------------------------------------------
@@ -17586,7 +18572,6 @@ function renderWhatsAppTableImage() {
     ctx.fillStyle = "#f1f5f9";
     ctx.fillRect(PADDING_X, curY, actualTableWidth, TOTAL_HEIGHT);
 
-    // Strong dividing top border
     ctx.strokeStyle = "#94a3b8";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -17618,12 +18603,12 @@ function renderWhatsAppTableImage() {
 
       if (totals[col.id] != null) {
         const sumVal = totals[col.id].toLocaleString("en-US");
-        drawTextWithTruncate(ctx, sumVal, textX, curY + 23, colW - 14, col.align);
+        drawTextWithTruncate(ctx, sumVal, textX, curY + 24, colW - 14, col.align);
       } else if (!totalLabelDrawn && col.align === "left") {
-        drawTextWithTruncate(ctx, `TOTAL (${rows.length}):`, textX, curY + 23, colW - 14, "left");
+        drawTextWithTruncate(ctx, `TOTAL (${rows.length}):`, textX, curY + 24, colW - 14, "left");
         totalLabelDrawn = true;
       } else if (!totalLabelDrawn && cIdx === 0) {
-        drawTextWithTruncate(ctx, "TOTAL:", textX, curY + 23, colW - 10, "center");
+        drawTextWithTruncate(ctx, "TOTAL:", textX, curY + 24, colW - 10, "center");
         totalLabelDrawn = true;
       }
 
@@ -17644,10 +18629,9 @@ function renderWhatsAppTableImage() {
 
   ctx.restore();
 
-  // Update badge
   if (badge) {
     const filterNote = filterDesc ? ` • [Filtered: ${filterDesc}]` : " • [All Records]";
-    badge.textContent = `${rows.length} rows • ${activeCols.length} cols • ${logicalWidth * 2} × ${logicalHeight * 2} px Ultra HD 2x${filterNote}`;
+    badge.textContent = `${rows.length} rows • ${activeCols.length} cols • ${Math.round(logicalWidth * SCALE)} × ${Math.round(logicalHeight * SCALE)} px${filterNote}`;
   }
 }
 
@@ -17690,6 +18674,40 @@ function drawTextWithTruncate(ctx, text, x, y, maxWidth, align = "left") {
   ctx.fillText(truncated + "…", x, y);
 }
 
+function canvasToPngBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    try {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("PNG blob generate nahi ho saka."));
+      }, "image/png");
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function writeCanvasPngToClipboard(canvas) {
+  if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
+    return { copied: false, reason: "ClipboardItem unavailable" };
+  }
+  // Primary: Promise-backed ClipboardItem inside synchronous user gesture (Chrome/Edge standard)
+  try {
+    const blobPromise = canvasToPngBlob(canvas);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
+    return { copied: true };
+  } catch (primaryErr) {
+    // Fallback: await blob first, then write
+    try {
+      const blob = await canvasToPngBlob(canvas);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      return { copied: true };
+    } catch (fallbackErr) {
+      return { copied: false, reason: fallbackErr?.message || primaryErr?.message || "Permission denied" };
+    }
+  }
+}
+
 async function copyWhatsAppTableImageToClipboard() {
   const canvas = document.getElementById("whatsapp-table-canvas");
   if (!canvas) return;
@@ -17701,47 +18719,35 @@ async function copyWhatsAppTableImageToClipboard() {
     btn.innerHTML = `<span>⏳</span> <span>Copying...</span>`;
   }
 
+  let resetLater = false;
   try {
-    canvas.toBlob(async (blob) => {
-      if (!blob) throw new Error("Could not create image blob");
-
-      let copiedSuccessfully = false;
-      if (navigator.clipboard && window.ClipboardItem) {
-        try {
-          const item = new ClipboardItem({ "image/png": blob });
-          await navigator.clipboard.write([item]);
-          copiedSuccessfully = true;
-        } catch (clipErr) {
-          console.warn("Direct clipboard write failed:", clipErr);
-        }
+    const result = await writeCanvasPngToClipboard(canvas);
+    if (result.copied) {
+      showWhatsAppActionFeedback("Image Copied! Ab WhatsApp mein jakar 'Ctrl + V' se Paste karein.", true);
+      if (typeof showToast === "function") {
+        showToast("Table image copy ho gayi! WhatsApp par Ctrl+V se paste karein.", "success");
       }
-
-      if (copiedSuccessfully) {
-        showWhatsAppActionFeedback("Image Copied to Clipboard! Ab WhatsApp me jakar 'Ctrl + V' dabayein.", true);
-        if (typeof showToast === "function") {
-          showToast("Table image copied to clipboard! Paste directly into WhatsApp.", "success");
-        }
-        if (btn) {
-          btn.innerHTML = `<span>✅</span> <span>Copied to Clipboard!</span>`;
-          setTimeout(() => {
-            btn.innerHTML = origHtml;
-            btn.disabled = false;
-          }, 3500);
-        }
-      } else {
-        // Fallback: Download file automatically
-        downloadWhatsAppTableImage();
-        showWhatsAppActionFeedback("Image Downloaded! (Direct clipboard copy not permitted by browser)", true);
-        if (btn) {
+      if (btn) {
+        btn.innerHTML = `<span>✅</span> <span>Copied to Clipboard!</span>`;
+        resetLater = true;
+        setTimeout(() => {
           btn.innerHTML = origHtml;
           btn.disabled = false;
-        }
+        }, 3000);
       }
-    }, "image/png");
+    } else {
+      downloadWhatsAppTableImage();
+      showWhatsAppActionFeedback("Image Downloaded! (Direct clipboard permission is browser mein block hai)", true);
+      if (typeof showToast === "function") {
+        showToast("PNG download ho gaya (Clipboard permission browser ne allow nahi ki).", "info");
+      }
+    }
   } catch (err) {
     console.error("WhatsApp Copy error:", err);
     downloadWhatsAppTableImage();
-    if (btn) {
+    showWhatsAppActionFeedback("Image Downloaded!", true);
+  } finally {
+    if (btn && !resetLater) {
       btn.innerHTML = origHtml;
       btn.disabled = false;
     }
@@ -18186,7 +19192,8 @@ window.handleAllContCommPctChange = handleAllContCommPctChange;
 function renderContractorWagesView() {
   if (!window.db) return;
   const period = getActiveWagesPeriod();
-  const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim().toLowerCase();
+  const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
+  if (typeof updateMultiStyleButtonBadges === "function") updateMultiStyleButtonBadges();
 
   // Build ordered contractor list (Directory + any contractor appearing in splits/advances)
   const dirNames = (window.db.getContractors() || []).map(c => toProperCase(c.name)).filter(Boolean);
@@ -18305,7 +19312,7 @@ function renderContractorWagesView() {
   // VIEW 1: ALL CONTRACTORS MASTER SUMMARY SHEET
   if (_wagesActiveSubTab === "all") {
     const allContRows = window.db.getAllContractorsWagesSummary(period).filter(r =>
-      !searchQuery || r.contractor_name.toLowerCase().includes(searchQuery)
+      matchesMultiStyleSearch(searchQuery, [r.contractor_name])
     );
 
     const masterContHdr = summary.isMixedPct ? "CONT COMM" : `CONT ${contPctLabel} COMM`;
@@ -18420,9 +19427,7 @@ function renderContractorWagesView() {
   // VIEW 2: JOINT / MULTI-CONTRACTOR STYLES SPLIT QUEUE
   if (_wagesActiveSubTab === "joint") {
     const filteredJoint = jointList.filter(j =>
-      !searchQuery ||
-      j.style_code.toLowerCase().includes(searchQuery) ||
-      j.raw_contractor.toLowerCase().includes(searchQuery)
+      matchesMultiStyleSearch(searchQuery, [j.style_code, j.raw_contractor, j.category])
     );
 
     thead.innerHTML = `
@@ -18485,9 +19490,7 @@ function renderContractorWagesView() {
   // VIEW 3: ADVANCE PAY / RETURN TO HEAD LEDGER
   if (_wagesActiveSubTab === "advances") {
     const filteredAdvs = advRowsPeriod.filter(a =>
-      !searchQuery ||
-      a.contractor_name.toLowerCase().includes(searchQuery) ||
-      (a.notes || "").toLowerCase().includes(searchQuery)
+      matchesMultiStyleSearch(searchQuery, [a.contractor_name, a.notes, a.entry_date])
     );
 
     thead.innerHTML = `
@@ -18548,10 +19551,7 @@ function renderContractorWagesView() {
 
   // VIEW 4: INDIVIDUAL CONTRACTOR EXCEL-STYLE WAGES SHEET
   const rows = window.db.getContractorPaySplits(period, activeContName).filter(r =>
-    !searchQuery ||
-    r.style_code.toLowerCase().includes(searchQuery) ||
-    r.category.toLowerCase().includes(searchQuery) ||
-    (r.remarks || "").toLowerCase().includes(searchQuery)
+    matchesMultiStyleSearch(searchQuery, [r.style_code, r.category, r.remarks, r.contractor_name])
   );
 
   thead.innerHTML = `
@@ -19962,14 +20962,18 @@ function exportContractorWagesWhatsAppImage() {
     : "all";
 
   if (activeContName === "all") {
-    showToast("Slip image banane ke liye ooper kisi Contractor tab (e.g. Naveed, Asif) par click karein!", "info");
+    openWhatsAppTableImageModal("wages");
     return;
   }
 
+  const searchQuery = (document.getElementById("wages-search-input")?.value || "").trim();
   const allPeriodSplits = window.db.getContractorPaySplits(period, "all");
-  const rows = window.db.getContractorPaySplits(period, activeContName);
+  const allContRows = window.db.getContractorPaySplits(period, activeContName);
+  const rows = searchQuery
+    ? allContRows.filter(r => matchesMultiStyleSearch(searchQuery, [r.style_code, r.category, r.remarks, r.contractor_name]))
+    : allContRows;
   if (rows.length === 0) {
-    showToast("Is contractor ki sheet mein koi row nahi hai!", "info");
+    showToast("Is contractor ki sheet mein koi matching row nahi hai!", "info");
     return;
   }
   const summary = window.db.getContractorWagesSummary(period, activeContName);
@@ -20117,23 +21121,19 @@ function exportContractorWagesWhatsAppImage() {
   ctx.fillStyle = "#dc2626";
   ctx.fillText(`Gross: Rs. ${summary.carigerPlus60.toLocaleString()} | Adv: Rs. ${advNet.toLocaleString()} | Net: Rs. ${summary.netPayable.toLocaleString()}`, width - 35, y + 26);
 
-  canvas.toBlob(async (blob) => {
-    if (!blob) {
-      showToast("Slip image generate nahi ho saki.", "error");
-      return;
+  writeCanvasPngToClipboard(canvas).then((result) => {
+    if (result.copied) {
+      showToast(`✓ ${activeContName} ki WhatsApp Slip Copy ho gayi! Ab WhatsApp mein Ctrl+V se Paste karein.`, "success");
+    } else {
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL("image/png");
+      a.download = `HamzaFlow_Slip_${activeContName.replace(/[^a-zA-Z0-9]+/g, "_")}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(`PNG download ho gaya (Clipboard error: ${result.reason || "restricted"})`, "info");
     }
-    try {
-      if (navigator.clipboard && typeof ClipboardItem !== "undefined") {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        showToast(`✓ ${activeContName} ki WhatsApp Slip Copy ho gayi! Ab WhatsApp mein Ctrl+V se Paste karein.`, "success");
-      } else {
-        showToast("Clipboard image copy is browser/context mein supported nahi hai.", "error");
-      }
-    } catch (err) {
-      console.error("WhatsApp slip clipboard error:", err);
-      showToast(`Clipboard copy failed: ${err.message}`, "error");
-    }
-  }, "image/png");
+  });
 }
 
 function getWagesPrintTabKey() {

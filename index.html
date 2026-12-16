@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=97">
+  <link rel="stylesheet" href="style.css?v=98">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -1037,8 +1037,12 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="master-search-input" placeholder="Search Style Code, Challan...">
+            <input type="text" id="master-search-input" placeholder="Search Style Code(s), Challan (comma for multi)...">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="master" data-input="master-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <div class="filter-group">
             <select class="app-select" id="filter-contractor">
@@ -1188,8 +1192,12 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="rec-search-input" placeholder="Search Style Code, Challan...">
+            <input type="text" id="rec-search-input" placeholder="Search Style Code(s), Challan (comma for multi)...">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="receiving" data-input="rec-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <select class="app-select" id="filter-rec-category">
             <option value="">All Categories</option>
@@ -1350,8 +1358,12 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="dis-search-input" placeholder="Search Style Code, Challan...">
+            <input type="text" id="dis-search-input" placeholder="Search Style Code(s), Challan (comma for multi)...">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="dispatch" data-input="dis-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <select class="app-select" id="filter-dis-category">
             <option value="">All Categories</option>
@@ -1506,8 +1518,12 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="ds-search-input" placeholder="Search Style No, Challan #, Remarks...">
+            <input type="text" id="ds-search-input" placeholder="Search Style No(s), Challan #, Remarks (comma for multi)...">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="designer" data-input="ds-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <select class="app-select" id="filter-ds-item">
             <option value="">All Items</option>
@@ -1797,13 +1813,24 @@
           style="min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 0.5rem;">
           <!-- Table Quick Navigation & Horizontal Scroll Controls -->
           <div class="table-scroll-toolbar" style="margin-bottom: 0;">
-            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-              <span
-                style="font-size: 0.775rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.45rem;">
-                <span style="color: var(--primary); font-size: 1rem;">↔️</span>
-                <span><strong>Horizontal Scroll:</strong> Use horizontal scrollbar below or side buttons to view
-                  columns</span>
-              </span>
+            <div class="daily-filter-strip" style="flex: 1; min-width: 260px;">
+              <div class="search-box" style="max-width: 340px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  style="color: var(--text-muted)">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" id="daily-search-input"
+                  placeholder="Filter Daily Sheet Style(s), Contractor (comma for multi)..." autocomplete="off">
+              </div>
+              <button type="button" class="btn-multi-style-trigger" data-table="daily" data-input="daily-search-input"
+                title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+                <span>🎯</span> <span>Multi-Style</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-clear-daily-filter"
+                title="Clear Daily Sheet style filter" style="height: 36px; display: none;">
+                ✕ Clear
+              </button>
               <span id="final-records-badge" class="table-records-badge">Active Styles</span>
             </div>
             <div style="display: flex; gap: 0.4rem; align-items: center;">
@@ -1985,9 +2012,13 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="search-dist-input" placeholder="Search by Style Code, Contractor, Floor, Item..."
+            <input type="text" id="search-dist-input" placeholder="Search Style Code(s), Contractor, Floor (comma for multi)..."
               autocomplete="off">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="distribution" data-input="search-dist-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <div class="filter-group">
             <select id="filter-dist-contractor" class="app-select">
@@ -2150,8 +2181,12 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input type="text" id="ps-search-input" placeholder="Search Style Code, Contractor, Floor, Remarks..." autocomplete="off">
+            <input type="text" id="ps-search-input" placeholder="Search Style Code(s), Contractor, Remarks (comma for multi)..." autocomplete="off">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="pending_styles" data-input="ps-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <div class="filter-group">
             <select class="app-select" id="filter-ps-stage">
@@ -2460,8 +2495,12 @@
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
             <input type="text" id="payment-search-input"
-              placeholder="Search Style Name, Contractor, Remarks (DORIE, 28 floor, Pay Receive, close)...">
+              placeholder="Search Style(s), Contractor, Remarks (comma for multi)...">
           </div>
+          <button type="button" class="btn-multi-style-trigger" data-table="payment" data-input="payment-search-input"
+            title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+            <span>🎯</span> <span>Multi-Style</span>
+          </button>
 
           <div class="filter-group">
             <select class="app-select" id="filter-payment-channel">
@@ -2630,9 +2669,14 @@
             title="Advance diya gaya ya wapsi (Return to Head) record karein">
             <span>💸 Advance / Return</span>
           </button>
+          <button type="button" class="btn btn-success btn-open-table-whatsapp-img" data-sheet="wages"
+            style="background: #10b981; border-color: #059669; color: #fff; font-weight: 700;"
+            title="Detailed Filtered Table Image preview aur Copy karein (Multi-Style support)">
+            <span>📸</span> <span>WhatsApp Image</span>
+          </button>
           <button type="button" class="btn btn-success" id="btn-wages-whatsapp"
             style="background: #25d366; border-color: #128c7e; color: #fff; font-weight: 700;"
-            title="Active Contractor Sheet ki WhatsApp Image banayein">
+            title="Active Contractor Sheet ki WhatsApp Slip Copy karein">
             <span>📲 WhatsApp Slip</span>
           </button>
           <button type="button" class="btn btn-secondary" id="btn-wages-export-excel"
@@ -2666,10 +2710,16 @@
 
             <div class="form-group" style="margin-bottom: 0;">
               <label for="wages-search-input" style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);">
-                🔍 SEARCH STYLE / REMARKS
+                🔍 SEARCH STYLE(S) / REMARKS
               </label>
-              <input type="text" class="app-input" id="wages-search-input"
-                placeholder="Search style code, category, remarks...">
+              <div style="display: flex; gap: 0.4rem; align-items: center;">
+                <input type="text" class="app-input" id="wages-search-input"
+                  placeholder="Style(s), category, remarks (comma for multi)..." style="flex: 1;">
+                <button type="button" class="btn-multi-style-trigger" data-table="wages" data-input="wages-search-input"
+                  title="Ek saath multiple styles filter karein (Checklist ya Paste)">
+                  <span>🎯</span> <span>Multi-Style</span>
+                </button>
+              </div>
             </div>
 
             <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
@@ -4863,10 +4913,16 @@
           </div>
         </div>
 
-        <div class="modal-footer">
-          <button type="submit" class="btn btn-primary" id="btn-save-dist-entry">✓ Save Distribution Entry</button>
-          <button type="button" class="btn btn-secondary" id="btn-cancel-dist-entry"
-            onclick="closeModal('modal-distribution-entry')">Cancel</button>
+        <div class="modal-footer" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <span id="dist-modal-saved-badge"
+            style="display: none; font-size: 0.78rem; font-weight: 700; color: #10b981;"></span>
+          <div style="display: flex; gap: 0.5rem; margin-left: auto; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-dist-entry"
+              onclick="closeModal('modal-distribution-entry')">Cancel</button>
+            <button type="button" class="btn btn-secondary" id="btn-save-dist-close"
+              style="font-weight: 700; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.4); color: #10b981;">✓ Save &amp; Close</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-dist-entry">✓ Save &amp; Add Next</button>
+          </div>
         </div>
       </form>
     </div>
@@ -5583,9 +5639,30 @@
                 <option value="payment">Rate Approval / Payment Sheet</option>
                 <option value="receiving">Inward Receiving Log</option>
                 <option value="dispatch">Outward Dispatch Log</option>
+                <option value="designer">Designer Pcs &amp; Stock Transfer</option>
                 <option value="pending_styles">Pending Styles &amp; Zero-Challan</option>
+                <option value="wages">Wages &amp; Commission Sheet</option>
                 <option value="master">Master Inventory & Styles</option>
               </select>
+            </div>
+
+            <!-- Multi-Style Quick Filter directly inside WhatsApp Modal -->
+            <div>
+              <label class="app-label"
+                style="font-weight: 700; font-size: 0.8rem; margin-bottom: 0.35rem; display: flex; justify-content: space-between; align-items: center;">
+                <span>🎯 Filter Multiple Styles:</span>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-whatsapp-pick-styles"
+                  style="padding: 1px 7px; font-size: 0.7rem; font-weight: 700;">🎯 Pick Styles</button>
+              </label>
+              <div style="display: flex; gap: 0.35rem; align-items: center;">
+                <input type="text" class="app-input" id="whatsapp-multistyle-input"
+                  placeholder="e.g. JLS-27-010, JST-27-2014..." style="font-size: 0.78rem; flex: 1;">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-whatsapp-clear-styles"
+                  title="Clear style filter" style="padding: 4px 8px;">✕</button>
+              </div>
+              <span style="font-size: 0.7rem; color: var(--text-muted); display: block; margin-top: 3px;">
+                Comma (,) ya new line se multiple styles filter karein.
+              </span>
             </div>
 
             <!-- Contractor Filter -->
@@ -5618,15 +5695,15 @@
               <!-- Quick Select Buttons -->
               <div style="display: flex; gap: 0.35rem; margin-bottom: 0.5rem; flex-wrap: wrap;">
                 <button type="button" class="btn btn-secondary btn-xs" id="btn-whatsapp-cols-all"
-                  style="flex: 1; font-size: 0.7rem;">
-                  Select All
+                  style="flex: 1.4; font-size: 0.7rem; font-weight: 700;">
+                  📋 Detailed (All)
                 </button>
                 <button type="button" class="btn btn-secondary btn-xs" id="btn-whatsapp-cols-none"
-                  style="flex: 1; font-size: 0.7rem;">
+                  style="flex: 0.8; font-size: 0.7rem;">
                   Clear
                 </button>
                 <button type="button" class="btn btn-secondary btn-xs" id="btn-whatsapp-cols-reset"
-                  style="flex: 1; font-size: 0.7rem;">
+                  style="flex: 0.9; font-size: 0.7rem;">
                   Default
                 </button>
               </div>
@@ -5734,6 +5811,69 @@
           <button type="button" class="btn btn-success" id="btn-whatsapp-copy-clipboard"
             style="font-weight: 800; padding: 0.65rem 1.35rem; background: #25d366; border-color: #128c7e; color: #fff; display: inline-flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.3);">
             <span style="font-size: 1.1rem;">📋</span> <span>Copy Image for WhatsApp</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: MULTI-STYLE FILTER PICKER (ALL TABLES)                  -->
+  <!-- ============================================================== -->
+  <div class="modal-backdrop" id="modal-multi-style-filter" style="z-index: 410;">
+    <div class="modal-card" style="max-width: 780px; width: 95%; max-height: 92vh;">
+      <div class="modal-header"
+        style="background: var(--bg-card-hover); border-bottom: 1.5px solid var(--border-color); padding: 0.85rem 1.2rem;">
+        <div>
+          <h2 id="multi-style-modal-title" style="font-size: 1.08rem; font-weight: 800; margin: 0;">🎯 Multi-Style Filter</h2>
+          <p id="multi-style-modal-subtitle" style="font-size: 0.76rem; color: var(--text-muted); margin: 2px 0 0 0;">
+            Ek saath multiple styles select karein ya paste karein, table filter karein aur detailed WhatsApp image copy karein.
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-icon"
+          onclick="closeModal('modal-multi-style-filter')">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding: 0.95rem 1.2rem; display: flex; flex-direction: column; gap: 0.75rem; overflow-y: auto;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="multi-style-paste-input" style="font-weight: 700; font-size: 0.8rem; display: flex; justify-content: space-between;">
+            <span>✍️ Style Codes Paste / Type Karein (Comma ya New Line se alag):</span>
+            <span id="multi-style-selected-count" class="badge-tag inline" style="font-size: 0.72rem;">0 selected</span>
+          </label>
+          <textarea class="app-input" id="multi-style-paste-input" rows="2"
+            placeholder="e.g. JLS-27-010, JST-27-2014, JGF-27-1901 (ya Excel/WhatsApp list direct paste karein)"
+            style="font-family: var(--font-mono); font-weight: 700; font-size: 0.82rem; resize: vertical; text-transform: uppercase;"></textarea>
+        </div>
+
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <input type="text" class="app-input" id="multi-style-picker-search"
+            placeholder="🔍 Search style / contractor / category in list..." style="flex: 1; min-width: 190px; height: 34px;">
+          <label style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.76rem; font-weight: 700; cursor: pointer;">
+            <input type="checkbox" id="multi-style-selected-only" style="accent-color: #10b981; width: 15px; height: 15px;">
+            <span>Selected Only</span>
+          </label>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-multi-style-select-visible">✓ Select Visible</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-multi-style-uncheck-all">✕ Uncheck All</button>
+        </div>
+
+        <div class="multi-style-checklist-grid" id="multi-style-checklist">
+          <!-- Dynamically populated -->
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+        <button type="button" class="btn btn-secondary" id="btn-multi-style-clear"
+          style="color: var(--accent-rose); border-color: rgba(244, 63, 94, 0.35);">
+          ✕ Clear Table Filter
+        </button>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-left: auto;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-multi-style-filter')">Cancel</button>
+          <button type="button" class="btn btn-primary" id="btn-multi-style-apply" style="font-weight: 700;">
+            🎯 Apply Filter
+          </button>
+          <button type="button" class="btn btn-success" id="btn-multi-style-whatsapp"
+            style="background: #25d366; border-color: #128c7e; color: #fff; font-weight: 800;">
+            📸 Apply &amp; WhatsApp Image
           </button>
         </div>
       </div>
@@ -6520,13 +6660,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=97"></script>
-  <script src="db.js?v=97"></script>
-  <script src="app.js?v=97"></script>
+  <script src="data.js?v=98"></script>
+  <script src="db.js?v=98"></script>
+  <script src="app.js?v=98"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=97').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=98').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });
