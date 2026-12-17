@@ -6325,6 +6325,48 @@ body.auth-locked .mobile-bottom-nav {
   border: 1.5px solid #000000 !important;
 }
 
+/* Signature Strip below printed sheets (1. Prepared By, 2. Contractor Head, 3. Contractor) */
+.print-signatures-footer {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  align-items: flex-end !important;
+  gap: 28px !important;
+  width: 100% !important;
+  margin-top: 38px !important;
+  padding: 0 10px 4px !important;
+  box-sizing: border-box !important;
+  page-break-inside: avoid !important;
+  break-inside: avoid !important;
+  color: #000000 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
+}
+
+.print-signature-col {
+  flex: 1 1 0 !important;
+  max-width: 30% !important;
+  text-align: center !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+}
+
+.print-signature-line {
+  width: 100% !important;
+  height: 22px !important;
+  border-bottom: 1.4px solid #000000 !important;
+  margin-bottom: 5px !important;
+}
+
+.print-signature-label {
+  font-size: 9pt !important;
+  font-weight: 800 !important;
+  color: #000000 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.03em !important;
+  white-space: nowrap !important;
+}
+
 /* ============================================================== */
 /* BROWSER WINDOW.PRINT ISOLATION FOR SMART PRINT STUDIO          */
 /* ============================================================== */

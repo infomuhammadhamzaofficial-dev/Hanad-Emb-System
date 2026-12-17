@@ -33,7 +33,7 @@
   <title>Hamza Flow - Hand Embroidery Production & Inventory SaaS</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=99">
+  <link rel="stylesheet" href="style.css?v=100">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="shortcut icon" href="icon-192.png">
 </head>
@@ -5232,12 +5232,17 @@
               </div>
             </div>
 
-            <!-- Width Fit Toggle -->
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.15rem 0.2rem;">
+            <!-- Width Fit & Signature Toggles -->
+            <div style="display: flex; flex-direction: column; gap: 0.35rem; padding: 0.15rem 0.2rem;">
               <label
                 style="display: flex; align-items: center; gap: 0.4rem; font-size: 0.775rem; font-weight: 700; cursor: pointer;">
                 <input type="checkbox" id="print-auto-fit-toggle" checked>
                 <span>100% Page Fit (Zero Cut-Off)</span>
+              </label>
+              <label
+                style="display: flex; align-items: center; gap: 0.4rem; font-size: 0.775rem; font-weight: 700; cursor: pointer;">
+                <input type="checkbox" id="print-signatures-toggle" checked>
+                <span>Signature Strip (Prepared By / Head / Cont)</span>
               </label>
             </div>
           </div>
@@ -6660,13 +6665,13 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="data.js?v=99"></script>
-  <script src="db.js?v=99"></script>
-  <script src="app.js?v=99"></script>
+  <script src="data.js?v=100"></script>
+  <script src="db.js?v=100"></script>
+  <script src="app.js?v=100"></script>
   <script>
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=99').catch(err => {
+        navigator.serviceWorker.register('./sw.js?v=100').catch(err => {
           console.log('SW registration note:', err.message);
         });
       });

@@ -15000,6 +15000,7 @@ let printStudioTotalBold = true;
 let printStudioBodyFontSize = 9;
 let printStudioTextAlign = "auto";
 let printStudioAutoFit = true;
+let printStudioShowSignatures = true;
 let printStudioColumns = [];
 let printStudioCurrentPresetId = "default";
 let printStudioInitialized = false;
@@ -15177,6 +15178,17 @@ function initPrintStudio() {
       renderLiveA4Preview();
     });
   }
+
+  // Page Fit & Signature Footer toggles
+  document.getElementById("print-auto-fit-toggle")?.addEventListener("change", (e) => {
+    printStudioAutoFit = Boolean(e.target.checked);
+    renderLiveA4Preview();
+  });
+
+  document.getElementById("print-signatures-toggle")?.addEventListener("change", (e) => {
+    printStudioShowSignatures = Boolean(e.target.checked);
+    renderLiveA4Preview();
+  });
 
   // Body Data Font Size Slider
   const bodyFontSlider = document.getElementById("print-body-font-size");
@@ -15366,10 +15378,14 @@ function applyPrintPreset(presetId) {
   // Update Table Text Alignment (Auto, Left, Center, Right)
   setPrintStudioTextAlign(preset.textAlign || "auto", false);
 
-  // Update Auto Fit
+  // Update Auto Fit & Signature Footer
   printStudioAutoFit = (preset.autoFit !== false);
   const autoFitChk = document.getElementById("print-auto-fit-toggle");
   if (autoFitChk) autoFitChk.checked = printStudioAutoFit;
+
+  printStudioShowSignatures = (preset.showSignatures !== false);
+  const sigChk = document.getElementById("print-signatures-toggle");
+  if (sigChk) sigChk.checked = printStudioShowSignatures;
 
   // Build Column List
   const baseCols = PRINT_STUDIO_DEFAULTS[printStudioActiveSheet].columns;
@@ -15427,6 +15443,7 @@ function saveActivePrintPreset() {
     totalBold: printStudioTotalBold,
     bodyFontSize: printStudioBodyFontSize,
     autoFit: printStudioAutoFit,
+    showSignatures: printStudioShowSignatures,
     columns: printStudioColumns.map(c => ({
       id: c.id,
       enabled: Boolean(c.enabled),
@@ -15463,6 +15480,7 @@ function saveNewPrintPreset() {
     totalBold: printStudioTotalBold,
     bodyFontSize: printStudioBodyFontSize,
     autoFit: printStudioAutoFit,
+    showSignatures: printStudioShowSignatures,
     columns: printStudioColumns.map(c => ({
       id: c.id,
       enabled: Boolean(c.enabled),
@@ -15965,8 +15983,27 @@ function renderLiveA4Preview() {
     </table>
   `;
 
-  // Only the single-line header strip and the table! No extra text above or below!
-  previewContainer.innerHTML = headerHtml + tableHtml;
+  const signaturesHtml = printStudioShowSignatures
+    ? `
+      <div class="print-signatures-footer">
+        <div class="print-signature-col">
+          <div class="print-signature-line"></div>
+          <div class="print-signature-label">Prepared By</div>
+        </div>
+        <div class="print-signature-col">
+          <div class="print-signature-line"></div>
+          <div class="print-signature-label">Contractor Head</div>
+        </div>
+        <div class="print-signature-col">
+          <div class="print-signature-line"></div>
+          <div class="print-signature-label">Contractor</div>
+        </div>
+      </div>
+    `
+    : "";
+
+  // Single-line header strip, table, and single-line bottom signatures row
+  previewContainer.innerHTML = headerHtml + tableHtml + signaturesHtml;
 
   // Post-render remarks auto-fit guard: ensure no remarks cell stretches row height beyond single-line height
   adjustRemarksRowHeights(previewContainer);
